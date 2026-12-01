@@ -1,0 +1,23 @@
+{
+  "timestamp": "2026-12-01T05:37:26.931Z",
+  "bucket": "employee-documents",
+  "scanned": 1,
+  "migrated": 1,
+  "alreadyCanonical": 0,
+  "skipped": 0,
+  "failed": 0,
+  "records": [
+    {
+      "docId": "doc_1796026320646_6a5vh",
+      "employeeId": "1796026145810",
+      "employeeFolder": "EMP-1796026145810",
+      "originalFileName": "unit-1.docx",
+      "category": "Government ID Documents",
+      "oldPath": "employee-1796026145810/government-id/doc_1796026319061_8b858b0c16f5.docx",
+      "newPath": "EMP-1796026145810/government-id/doc_1796026319061_8b858b0c16f5.docx",
+      "sha256": "31e4d79058d6d55339efd28f290edaca966c125e92c713c8afccb75da8af5db6",
+      "sourcePreserved": true,
+      "status": "MIGRATED_AND_VERIFIED"
+    }
+  ]
+}

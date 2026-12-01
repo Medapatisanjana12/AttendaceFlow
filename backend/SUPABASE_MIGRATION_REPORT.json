@@ -1,0 +1,120 @@
+{
+  "timestamp": "2026-11-30T07:34:54.202Z",
+  "isLiveSupabase": true,
+  "employeeDocuments": {
+    "scanned": 4,
+    "migrated": 0,
+    "skipped": 4,
+    "failed": 0,
+    "items": [
+      {
+        "docId": "doc_1795867571992_lhjkp",
+        "name": "HRPM IMP QUESTIONS END EXAM.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "docId": "doc_1796016598075_pe1xx",
+        "name": "unit-1.docx",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "docId": "doc_1795859355028_0ief1",
+        "name": "Aadhaar_Card.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "docId": "doc_1795859545601_30ryx",
+        "name": "Aadhaar_Card.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      }
+    ]
+  },
+  "communicationAttachments": {
+    "scanned": 13,
+    "migrated": 3,
+    "skipped": 10,
+    "failed": 0,
+    "items": [
+      {
+        "attId": "att_1795684581079_me2zd",
+        "name": "architecture_blueprint.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795684708399_kes67",
+        "name": "architecture_blueprint.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795687165850_2bp5k",
+        "name": "architecture_blueprint.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795687452209_rpxap",
+        "name": "COMPANY OVERVIEW REPORT.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795689170899_05ak0",
+        "name": "architecture_blueprint.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795865913647_l9xz9",
+        "name": "Project_Brief.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795866148150_r930m",
+        "name": "Project_Brief.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795866192212_zje1a",
+        "name": "Project_Brief.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1795866352125_zv637",
+        "name": "Project_Brief.pdf",
+        "taskId": "1795866352058",
+        "sizeBytes": 45,
+        "sha256": "6e3dca34c684a461efb703082d1fd006681bd12cae3aa944f8e2d6f06a94bda9",
+        "targetPath": "task-1795866352058/Admin_to_User/att_1796024094742_0335e5bc3605.pdf",
+        "provider": "supabase",
+        "status": "SUCCESS"
+      },
+      {
+        "attId": "att_1796015177218_6ntll",
+        "name": "SM Important Questions.docx",
+        "taskId": "1796015174819",
+        "sizeBytes": 17056,
+        "sha256": "2e50dd34db38ef4cc185c07c2bdb83b4b86898d9e435d9e77717ce91fc00371d",
+        "targetPath": "task-1796015174819/Admin_to_User/att_1796024096604_8aa93eb63381.docx",
+        "provider": "supabase",
+        "status": "SUCCESS"
+      },
+      {
+        "attId": "att_1796015209236_ypgb8",
+        "name": "unit-2.docx",
+        "taskId": "1796015208896",
+        "sizeBytes": 16928,
+        "sha256": "e9069561864c6de9995ef95a0bbefa5164f27b706aca100a123101184896998e",
+        "targetPath": "task-1796015208896/Admin_to_User/att_1796024097381_2e10c95b29d4.docx",
+        "provider": "supabase",
+        "status": "SUCCESS"
+      },
+      {
+        "attId": "att_1796016216395_5qg0c",
+        "name": "Project_Brief.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      },
+      {
+        "attId": "att_1796017294749_7xcd4",
+        "name": "Project_Brief.pdf",
+        "status": "SKIPPED_SOURCE_NOT_FOUND"
+      }
+    ]
+  }
+}
