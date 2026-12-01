@@ -21,6 +21,36 @@ const DEPT_DOC_CATEGORIES = [
   'Other',
 ];
 
+const FINANCE_DOC_CATEGORIES = [
+  'All',
+  'Financial Statement',
+  'Invoice & Billing',
+  'Tax & GST Filing',
+  'Budget & Forecast',
+  'Audit Report',
+  'Bank Statement',
+  'Payroll & Compensation',
+  'Vendor Agreement',
+  'Expense Report',
+  'Task Document',
+  'Department Policy',
+  'Internal Report',
+  'Other',
+];
+
+function getCategoriesForDept(dept) {
+  return String(dept?.code || '').toUpperCase() === 'FINANCE'
+    ? FINANCE_DOC_CATEGORIES
+    : DEPT_DOC_CATEGORIES;
+}
+
+function getDefaultUploadCategoryForDept(dept, scope = 'All') {
+  if (scope === 'task-documents') return 'Task Document';
+  return String(dept?.code || '').toUpperCase() === 'FINANCE'
+    ? 'Financial Statement'
+    : 'Department Policy';
+}
+
 const HRD_REQUIRED_CATEGORIES = [
   'Government ID Proof',
   'PAN Card',
@@ -748,7 +778,11 @@ export default function DepartmentsView({
                 className="btn-primary"
                 style={{ width: 'auto', padding: '10px 18px' }}
                 onClick={() => {
-                  setDocForm({ documentName: '', category: 'Department Policy', description: '' });
+                  setDocForm({
+                    documentName: '',
+                    category: getDefaultUploadCategoryForDept(deptDetail),
+                    description: '',
+                  });
                   setSelectedDeptFile(null);
                   setUploadDocMsg({ type: '', text: '' });
                   setShowUploadDocModal(true);
@@ -950,7 +984,7 @@ export default function DepartmentsView({
                   onChange={(e) => setDocCategory(e.target.value)}
                   style={{ width: 'auto' }}
                 >
-                  {DEPT_DOC_CATEGORIES.map((cat) => (
+                  {getCategoriesForDept(deptDetail).map((cat) => (
                     <option key={cat} value={cat}>
                       {cat === 'All' ? 'All Categories' : cat}
                     </option>
@@ -973,7 +1007,7 @@ export default function DepartmentsView({
                 onClick={() => {
                   setDocForm({
                     documentName: '',
-                    category: docScope === 'task-documents' ? 'Task Document' : 'Department Policy',
+                    category: getDefaultUploadCategoryForDept(deptDetail, docScope),
                     description: '',
                   });
                   setSelectedDeptFile(null);
@@ -1529,7 +1563,7 @@ export default function DepartmentsView({
                     onChange={(e) => setDocForm((p) => ({ ...p, category: e.target.value }))}
                     required
                   >
-                    {DEPT_DOC_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
+                    {getCategoriesForDept(deptDetail).filter((c) => c !== 'All').map((cat) => (
                       <option key={cat} value={cat}>{cat}</option>
                     ))}
                   </select>
@@ -2013,6 +2047,9 @@ export default function DepartmentsView({
                   </span>
                 </div>
                 {dept.isHRD && <span className="hrd-special-badge">HR Compliance Hub</span>}
+                {String(dept.code || '').toUpperCase() === 'FINANCE' && (
+                  <span className="finance-special-badge">Company Financial Vault</span>
+                )}
               </div>
 
               <h3 className="dept-hub-name">{dept.name}</h3>

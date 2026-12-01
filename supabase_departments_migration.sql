@@ -56,7 +56,8 @@ INSERT INTO public.departments (id, name, code, description, head_name, contact_
 VALUES
     ('dept-it', 'Information Technology', 'IT', 'Software development, bug fixes, architecture & infrastructure', 'Engineering Lead', 'it-dept@aimarkvent.com', 'Active'),
     ('dept-hrd', 'Human Resource Development', 'HRD', 'Talent management, compliance, onboarding, employee records & team performance', 'HR Director', 'hrd@aimarkvent.com', 'Active'),
-    ('dept-marketing', 'Marketing & Growth', 'Marketing', 'Brand visibility, campaigns, digital outreach & client proposals', 'Marketing Lead', 'marketing@aimarkvent.com', 'Active')
+    ('dept-marketing', 'Marketing & Growth', 'Marketing', 'Brand visibility, campaigns, digital outreach & client proposals', 'Marketing Lead', 'marketing@aimarkvent.com', 'Active'),
+    ('dept-finance', 'Finance', 'Finance', 'Company financial statements, invoices, tax/GST filings, budgets, payroll & audit documents', 'Finance Head', 'finance@aimarkvent.com', 'Active')
 ON CONFLICT (code) DO NOTHING;
 
 -- 3. DEPARTMENT DOCUMENTS TABLE

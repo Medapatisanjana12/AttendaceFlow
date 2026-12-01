@@ -34,6 +34,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_att_records_unique_emp_date
 -- 3. STRICT RLS POLICIES FOR PERMANENT OFFICE QR CODES
 ALTER TABLE public.office_qr_codes ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Service Role Full Access: office_qr_codes" ON public.office_qr_codes;
 CREATE POLICY "Service Role Full Access: office_qr_codes"
     ON public.office_qr_codes
     FOR ALL
@@ -41,9 +42,23 @@ CREATE POLICY "Service Role Full Access: office_qr_codes"
     USING (true)
     WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Admin Only Access: office_qr_codes" ON public.office_qr_codes;
 CREATE POLICY "Admin Only Access: office_qr_codes"
     ON public.office_qr_codes
     FOR ALL
     TO authenticated
     USING (auth.jwt() ->> 'role' = 'admin')
     WITH CHECK (auth.jwt() ->> 'role' = 'admin');
+
+-- 4. ENABLE SUPABASE REALTIME FOR ATTENDANCE SYNCHRONIZATION
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.attendance_records;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.office_qr_codes;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

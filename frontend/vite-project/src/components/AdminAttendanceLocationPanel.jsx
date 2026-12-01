@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import socket from '../socket';
+import { supabase, isSupabaseFrontendConfigured } from '../supabaseClient';
 import { API_BASE_URL } from '../config';
 
 export default function AdminAttendanceLocationPanel() {
@@ -207,10 +208,26 @@ export default function AdminAttendanceLocationPanel() {
     socket.on('office_location_updated', handleOfficeUpdate);
     socket.on('permanent_qr_updated', handleQrUpdate);
 
+    let supaChannel = null;
+    if (isSupabaseFrontendConfigured && supabase) {
+      supaChannel = supabase
+        .channel('admin-attendance-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_records' }, () => {
+          fetchVerificationLogs();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'office_qr_codes' }, () => {
+          fetchPermanentQr();
+        })
+        .subscribe();
+    }
+
     return () => {
       socket.off('attendance_updated', handleAttUpdate);
       socket.off('office_location_updated', handleOfficeUpdate);
       socket.off('permanent_qr_updated', handleQrUpdate);
+      if (supaChannel && supabase) {
+        supabase.removeChannel(supaChannel);
+      }
     };
   }, []);
 

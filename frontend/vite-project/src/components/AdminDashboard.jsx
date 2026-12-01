@@ -486,7 +486,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         email: newEmpEmail.trim().toLowerCase(),
         personalEmail: newEmpPersonalEmail.trim().toLowerCase(),
         department: newEmpDept,
-        position: newEmpPosition.trim() || (newEmpCategory === 'INTERN' ? 'Intern' : newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : 'Marketing Associate'),
+        position: newEmpPosition.trim() || (newEmpCategory === 'INTERN' ? 'Intern' : newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : newEmpDept === 'Finance' ? 'Finance Analyst' : 'Marketing Associate'),
         joiningDate: newEmpJoiningDate || new Date().toISOString().split('T')[0],
         contactNumber: newEmpContact.trim(),
         resume: newEmpResume.trim(),

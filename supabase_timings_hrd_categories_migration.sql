@@ -125,18 +125,29 @@ ALTER TABLE public.previous_employment ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.professional_references ENABLE ROW LEVEL SECURITY;
 
 -- Service role full access for backend API operations
+DROP POLICY IF EXISTS "Service Role Full Access: attendance_settings" ON public.attendance_settings;
 CREATE POLICY "Service Role Full Access: attendance_settings" ON public.attendance_settings FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access: employee_profiles" ON public.employee_profiles;
 CREATE POLICY "Service Role Full Access: employee_profiles" ON public.employee_profiles FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access: intern_details" ON public.intern_details;
 CREATE POLICY "Service Role Full Access: intern_details" ON public.intern_details FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access: previous_employment" ON public.previous_employment;
 CREATE POLICY "Service Role Full Access: previous_employment" ON public.previous_employment FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Service Role Full Access: professional_references" ON public.professional_references;
 CREATE POLICY "Service Role Full Access: professional_references" ON public.professional_references FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- attendance_settings: Admin can read/write; employees can read working hours policy only
+DROP POLICY IF EXISTS "Admin Manage Attendance Settings" ON public.attendance_settings;
 CREATE POLICY "Admin Manage Attendance Settings" ON public.attendance_settings FOR ALL TO authenticated USING (auth.jwt() ->> 'role' = 'admin') WITH CHECK (auth.jwt() ->> 'role' = 'admin');
+DROP POLICY IF EXISTS "Authenticated Read Attendance Settings" ON public.attendance_settings;
 CREATE POLICY "Authenticated Read Attendance Settings" ON public.attendance_settings FOR SELECT TO authenticated USING (true);
 
 -- Admin / HR ONLY access for confidential employee profiles, parent contacts, and professional references
+DROP POLICY IF EXISTS "Admin Only Access: employee_profiles" ON public.employee_profiles;
 CREATE POLICY "Admin Only Access: employee_profiles" ON public.employee_profiles FOR ALL TO authenticated USING (auth.jwt() ->> 'role' = 'admin') WITH CHECK (auth.jwt() ->> 'role' = 'admin');
+DROP POLICY IF EXISTS "Admin Only Access: intern_details" ON public.intern_details;
 CREATE POLICY "Admin Only Access: intern_details" ON public.intern_details FOR ALL TO authenticated USING (auth.jwt() ->> 'role' = 'admin') WITH CHECK (auth.jwt() ->> 'role' = 'admin');
+DROP POLICY IF EXISTS "Admin Only Access: previous_employment" ON public.previous_employment;
 CREATE POLICY "Admin Only Access: previous_employment" ON public.previous_employment FOR ALL TO authenticated USING (auth.jwt() ->> 'role' = 'admin') WITH CHECK (auth.jwt() ->> 'role' = 'admin');
+DROP POLICY IF EXISTS "Admin Only Access: professional_references" ON public.professional_references;
 CREATE POLICY "Admin Only Access: professional_references" ON public.professional_references FOR ALL TO authenticated USING (auth.jwt() ->> 'role' = 'admin') WITH CHECK (auth.jwt() ->> 'role' = 'admin');

@@ -315,6 +315,7 @@ async function ensureInitializedInternal() {
     deptSheet.addRow(['dept-it', 'Information Technology', 'IT', 'Software development, bug fixes, architecture & infrastructure', 'Engineering Lead', 'it-head@aimarkvent.com', 'it-dept@aimarkvent.com', 'Active', seedNow, seedNow]);
     deptSheet.addRow(['dept-hrd', 'Human Resource Development', 'HRD', 'Talent management, compliance, onboarding, employee records & team performance', 'HR Director', 'hr-director@aimarkvent.com', 'hrd@aimarkvent.com', 'Active', seedNow, seedNow]);
     deptSheet.addRow(['dept-marketing', 'Marketing & Growth', 'Marketing', 'Brand visibility, campaigns, digital outreach & client proposals', 'Marketing Lead', 'marketing-head@aimarkvent.com', 'marketing@aimarkvent.com', 'Active', seedNow, seedNow]);
+    deptSheet.addRow(['dept-finance', 'Finance', 'Finance', 'Company financial statements, invoices, tax/GST filings, budgets, payroll & audit documents', 'Finance Head', 'finance-head@aimarkvent.com', 'finance@aimarkvent.com', 'Active', seedNow, seedNow]);
 
     // Sheet 8: DepartmentDocuments
     const deptDocsSheet = workbook.addWorksheet('DepartmentDocuments');
@@ -856,7 +857,24 @@ async function ensureInitializedInternal() {
         deptSheet.addRow(['dept-it', 'Information Technology', 'IT', 'Software development, bug fixes, architecture & infrastructure', 'Engineering Lead', 'it-head@aimarkvent.com', 'it-dept@aimarkvent.com', 'Active', seedNow, seedNow]);
         deptSheet.addRow(['dept-hrd', 'Human Resource Development', 'HRD', 'Talent management, compliance, onboarding, employee records & team performance', 'HR Director', 'hr-director@aimarkvent.com', 'hrd@aimarkvent.com', 'Active', seedNow, seedNow]);
         deptSheet.addRow(['dept-marketing', 'Marketing & Growth', 'Marketing', 'Brand visibility, campaigns, digital outreach & client proposals', 'Marketing Lead', 'marketing-head@aimarkvent.com', 'marketing@aimarkvent.com', 'Active', seedNow, seedNow]);
+        deptSheet.addRow(['dept-finance', 'Finance', 'Finance', 'Company financial statements, invoices, tax/GST filings, budgets, payroll & audit documents', 'Finance Head', 'finance-head@aimarkvent.com', 'finance@aimarkvent.com', 'Active', seedNow, seedNow]);
         needsSave = true;
+      } else {
+        // Ensure core Finance department exists on already-initialized workbooks
+        let hasFinanceDept = false;
+        deptSheet.eachRow((row, rowNumber) => {
+          if (rowNumber === 1 || hasFinanceDept) return;
+          const dId = getCellValueString(row.getCell(1)).toLowerCase();
+          const dCode = getCellValueString(row.getCell(3)).toLowerCase();
+          if (dId === 'dept-finance' || dCode === 'finance') {
+            hasFinanceDept = true;
+          }
+        });
+        if (!hasFinanceDept) {
+          const seedNow = new Date().toISOString();
+          deptSheet.addRow(['dept-finance', 'Finance', 'Finance', 'Company financial statements, invoices, tax/GST filings, budgets, payroll & audit documents', 'Finance Head', 'finance-head@aimarkvent.com', 'finance@aimarkvent.com', 'Active', seedNow, seedNow]);
+          needsSave = true;
+        }
       }
 
       let deptDocsSheet = workbook.getWorksheet('DepartmentDocuments');

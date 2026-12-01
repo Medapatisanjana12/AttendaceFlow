@@ -886,6 +886,7 @@ app.post('/api/admin/office-location', requireAdmin, async (req, res) => {
     });
 
     io.to('admins').emit('office_location_updated', saved);
+    io.emit('permanent_qr_updated', { officeConfigured: true });
     res.status(201).json({
       success: true,
       message: `Office location "${saved.officeName}" saved securely with ${saved.allowedRadiusMeters}m radius.`,
@@ -944,7 +945,13 @@ app.post('/api/admin/attendance/permanent-qr', requireAdmin, async (req, res) =>
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
 
-    io.to('admins').emit('office_location_updated', { qrUpdated: true });
+    io.to('admins').emit('office_location_updated', { qrUpdated: true, qrCodeId: qrCode.id });
+    io.emit('permanent_qr_updated', {
+      qrConfigured: true,
+      qrCodeId: qrCode.id,
+      qrLabel: qrCode.qrLabel,
+      isActive: true,
+    });
     res.status(201).json({
       success: true,
       message: `Permanent Office QR code "${qrCode.id}" is now active.`,
@@ -969,6 +976,11 @@ app.post('/api/admin/attendance/permanent-qr/deactivate', requireAdmin, async (r
     });
 
     io.to('admins').emit('office_location_updated', { qrDeactivated: true });
+    io.emit('permanent_qr_updated', {
+      qrConfigured: Boolean(result?.qrCode),
+      qrCodeId: result?.qrCode?.id || null,
+      isActive: false,
+    });
     res.json({
       success: true,
       message: 'Permanent Office QR code deactivated.',
@@ -1102,6 +1114,16 @@ app.get('/api/attendance/policy', authenticateToken, async (req, res) => {
   }
 });
 
+// GET /api/employee/attendance/office-qr (Employee-safe public office QR status; NO token/secret exposed)
+app.get('/api/employee/attendance/office-qr', authenticateToken, async (req, res) => {
+  try {
+    const info = await attendanceService.getEmployeePublicQrInfo();
+    res.json(info);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load office QR status' });
+  }
+});
+
 // GET /api/employee/attendance/status (Authenticated Employee own status, timings & audit trail)
 app.get('/api/employee/attendance/status', authenticateToken, async (req, res) => {
   try {
@@ -1150,11 +1172,15 @@ app.post('/api/employee/attendance/verify', authenticateToken, async (req, res) 
       qrToken,
     });
 
-    io.to('admins').emit('attendance_updated', {
+    const attPayload = {
       employeeId: req.user.id,
       eventType: result.eventType,
       verifiedAt: result.verification.verifiedAt,
-    });
+    };
+    io.to('admins').emit('attendance_updated', attPayload);
+    if (req.user.email) io.to(String(req.user.email).trim().toLowerCase()).emit('attendance_updated', attPayload);
+    if (req.user.username) io.to(String(req.user.username).trim().toLowerCase()).emit('attendance_updated', attPayload);
+    if (req.user.name) io.to(String(req.user.name).trim().toLowerCase()).emit('attendance_updated', attPayload);
 
     res.json(result);
   } catch (err) {
@@ -2602,8 +2628,28 @@ async function syncDeptToSupabase(action, data) {
 app.get('/api/departments', requireAdmin, async (req, res) => {
   try {
     const includeArchived = req.query.includeArchived !== 'false';
-    const [departments, users, allDeptDocs] = await Promise.all([
-      getAllDepartments({ includeArchived }),
+    const departments = await getAllDepartments({ includeArchived });
+
+    // Best-effort sync of core departments (including Finance) into Supabase if table exists
+    const supaClient = supabaseClientManager.getClient();
+    if (supaClient && departments.length > 0) {
+      try {
+        const financeDept = departments.find((d) => String(d.code || '').toUpperCase() === 'FINANCE');
+        if (financeDept) {
+          await supaClient.from('departments').upsert({
+            id: financeDept.id,
+            name: financeDept.name,
+            code: financeDept.code,
+            description: financeDept.description || '',
+            head_name: financeDept.headName || '',
+            contact_info: financeDept.contactInfo || '',
+            status: financeDept.status || 'Active',
+          }, { onConflict: 'id' });
+        }
+      } catch (_) {}
+    }
+
+    const [users, allDeptDocs] = await Promise.all([
       getAllUsers(),
       getDepartmentDocuments(null),
     ]);
@@ -2624,6 +2670,7 @@ app.get('/api/departments', requireAdmin, async (req, res) => {
         employeeCount: deptEmployees.length,
         documentCount: deptDocs.length,
         isHRD: dept.code.toUpperCase() === 'HRD',
+        isFinance: dept.code.toUpperCase() === 'FINANCE',
       };
     });
 

@@ -451,13 +451,151 @@ class AttendanceService {
   }
 
   /**
-   * Public policy for Employee UI (explicitly omits office latitude/longitude!).
+   * Backfills existing active Office Location & Permanent Office QR from local Excel
+   * into Supabase (preserving the exact existing QR record — never creates a second QR).
+   */
+  async syncExistingOfficeAndQrToSupabase() {
+    const client = supabaseClientManager.getClient();
+    if (!client) return;
+
+    try {
+      const excelOffice = await getActiveOfficeLocation();
+      if (excelOffice) {
+        const { data: supaOffice, error: offErr } = await client
+          .from('office_locations')
+          .select('id')
+          .eq('is_active', true)
+          .limit(1);
+
+        if (!offErr && (!Array.isArray(supaOffice) || supaOffice.length === 0)) {
+          await client.from('office_locations').upsert({
+            id: excelOffice.id,
+            office_name: excelOffice.officeName,
+            latitude: excelOffice.latitude,
+            longitude: excelOffice.longitude,
+            registration_accuracy_meters: excelOffice.registrationAccuracyMeters || 0,
+            allowed_radius_meters: excelOffice.allowedRadiusMeters || 100,
+            is_active: true,
+            registered_by: excelOffice.registeredBy || 'Admin',
+            created_at: excelOffice.createdAt || new Date().toISOString(),
+            updated_at: excelOffice.updatedAt || new Date().toISOString(),
+          }, { onConflict: 'id' });
+        }
+      }
+
+      const excelQr = await getLatestPermanentOfficeQr();
+      if (excelQr && excelOffice) {
+        const { data: supaQr, error: qrErr } = await client
+          .from('office_qr_codes')
+          .select('id')
+          .order('created_at', { ascending: false })
+          .limit(1);
+
+        if (!qrErr && (!Array.isArray(supaQr) || supaQr.length === 0)) {
+          await client.from('office_qr_codes').upsert({
+            id: excelQr.id,
+            office_id: excelQr.officeId || excelOffice.id,
+            qr_label: excelQr.qrLabel,
+            token_hash: excelQr.tokenHash,
+            qr_token: excelQr.qrToken,
+            is_active: Boolean(excelQr.isActive),
+            created_by: excelQr.createdBy || 'Admin',
+            created_at: excelQr.createdAt || new Date().toISOString(),
+            deactivated_at: excelQr.deactivatedAt || null,
+          }, { onConflict: 'id' });
+        }
+      }
+    } catch (_) {}
+  }
+
+  /**
+   * Public non-secret Permanent Office QR metadata for Employee Portal.
+   * NEVER exposes qrToken, tokenHash, or signing credentials to employees.
+   */
+  async getEmployeePublicQrInfo({ activeOffice = null } = {}) {
+    await this.syncExistingOfficeAndQrToSupabase().catch(() => null);
+    const office = activeOffice || (await this.getActiveOffice());
+    if (!office) {
+      return {
+        qrConfigured: false,
+        qrCodeId: null,
+        qrLabel: null,
+        isActive: false,
+        officeId: null,
+        officeName: null,
+        createdAt: null,
+      };
+    }
+
+    let qrRec = null;
+    const client = supabaseClientManager.getClient();
+    if (client) {
+      try {
+        const { data, error } = await client
+          .from('office_qr_codes')
+          .select('id, office_id, qr_label, is_active, created_at')
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const r = data[0];
+          qrRec = {
+            id: r.id,
+            officeId: r.office_id,
+            qrLabel: r.qr_label,
+            isActive: Boolean(r.is_active),
+            createdAt: r.created_at,
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (!qrRec) {
+      const localQr = await getLatestPermanentOfficeQr();
+      if (localQr) {
+        qrRec = {
+          id: localQr.id,
+          officeId: localQr.officeId,
+          qrLabel: localQr.qrLabel,
+          isActive: Boolean(localQr.isActive),
+          createdAt: localQr.createdAt,
+        };
+      }
+    }
+
+    if (!qrRec) {
+      return {
+        qrConfigured: false,
+        qrCodeId: null,
+        qrLabel: null,
+        isActive: false,
+        officeId: office.id,
+        officeName: office.officeName,
+        createdAt: null,
+      };
+    }
+
+    return {
+      qrConfigured: true,
+      qrCodeId: qrRec.id,
+      qrLabel: qrRec.qrLabel,
+      isActive: Boolean(qrRec.isActive),
+      officeId: qrRec.officeId,
+      officeName: office.officeName,
+      createdAt: qrRec.createdAt,
+    };
+  }
+
+  /**
+   * Public policy for Employee UI (explicitly omits office latitude/longitude & QR secrets!).
    */
   async getEmployeePolicy() {
+    await this.syncExistingOfficeAndQrToSupabase().catch(() => null);
     const [active, timings] = await Promise.all([
       this.getActiveOffice(),
       this.getAttendanceSettings(),
     ]);
+
+    const officeQr = await this.getEmployeePublicQrInfo({ activeOffice: active });
 
     if (!active) {
       return {
@@ -466,6 +604,7 @@ class AttendanceService {
         allowedRadiusMeters: DEFAULT_ALLOWED_RADIUS_METERS,
         maxGpsAccuracyMeters: MAX_EMPLOYEE_GPS_ACCURACY_METERS,
         timings,
+        officeQr,
       };
     }
 
@@ -475,6 +614,7 @@ class AttendanceService {
       allowedRadiusMeters: active.allowedRadiusMeters,
       maxGpsAccuracyMeters: MAX_EMPLOYEE_GPS_ACCURACY_METERS,
       timings,
+      officeQr,
     };
   }
 
@@ -494,6 +634,7 @@ class AttendanceService {
    * Auto-creates once during initial setup if an active office exists and no permanent QR was ever created.
    */
   async getPermanentOfficeQr({ requestedBy = 'Admin' } = {}) {
+    await this.syncExistingOfficeAndQrToSupabase().catch(() => null);
     const activeOffice = await this.getActiveOffice();
     if (!activeOffice) {
       return { officeConfigured: false, qrCode: null };

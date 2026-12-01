@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { Html5Qrcode } from 'html5-qrcode';
+import socket from '../socket';
+import { supabase, isSupabaseFrontendConfigured } from '../supabaseClient';
 import { API_BASE_URL } from '../config';
 
 export default function EmployeeAttendanceSection({ currentUser }) {
@@ -16,6 +18,10 @@ export default function EmployeeAttendanceSection({ currentUser }) {
 
   // QR Scanner / Token Input State
   const [qrToken, setQrToken] = useState('');
+  const qrTokenRef = useRef('');
+  const scanHandledRef = useRef(false);
+  const submittingRef = useRef(false);
+  const [autoStatusNote, setAutoStatusNote] = useState('');
   const [scannerActive, setScannerActive] = useState(false);
   const [scannerError, setScannerError] = useState('');
   const html5QrRef = useRef(null);
@@ -38,10 +44,33 @@ export default function EmployeeAttendanceSection({ currentUser }) {
 
   useEffect(() => {
     fetchAttendanceStatus();
+
+    const handleRealtimeRefresh = () => fetchAttendanceStatus();
+    socket.on('attendance_updated', handleRealtimeRefresh);
+    socket.on('permanent_qr_updated', handleRealtimeRefresh);
+
+    let supaChannel = null;
+    if (isSupabaseFrontendConfigured && supabase) {
+      supaChannel = supabase
+        .channel(`emp-attendance-sync-${currentUser?.id || 'emp'}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_records' }, () => {
+          fetchAttendanceStatus();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'office_qr_codes' }, () => {
+          fetchAttendanceStatus();
+        })
+        .subscribe();
+    }
+
     return () => {
       stopQrScanner();
+      socket.off('attendance_updated', handleRealtimeRefresh);
+      socket.off('permanent_qr_updated', handleRealtimeRefresh);
+      if (supaChannel && supabase) {
+        supabase.removeChannel(supaChannel);
+      }
     };
-  }, []);
+  }, [currentUser?.id]);
 
   const stopQrScanner = async () => {
     if (html5QrRef.current) {
@@ -54,40 +83,88 @@ export default function EmployeeAttendanceSection({ currentUser }) {
     setScannerActive(false);
   };
 
+  const handleDecodedQr = async (decodedText) => {
+    const scanned = String(decodedText || '').trim();
+    if (!scanned || scanHandledRef.current || submittingRef.current) return;
+
+    scanHandledRef.current = true;
+    qrTokenRef.current = scanned;
+    setQrToken(scanned);
+    await stopQrScanner();
+
+    if (gpsCoordsRef.current) {
+      setAutoStatusNote('Office QR scanned — automatically verifying GPS and recording attendance...');
+      await performVerification(scanned, gpsCoordsRef.current);
+    } else {
+      setAutoStatusNote('Office QR scanned! Finalizing device GPS fix to record attendance automatically...');
+    }
+  };
+
   const startQrScanner = async () => {
     setScannerError('');
     if (html5QrRef.current) return;
+    scanHandledRef.current = false;
     try {
+      setScannerActive(true);
+      await new Promise((r) => setTimeout(r, 60));
       const scanner = new Html5Qrcode('emp-qr-reader-region');
       html5QrRef.current = scanner;
-      setScannerActive(true);
+
+      let cameraConfig = { facingMode: 'environment' };
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        if (Array.isArray(cameras) && cameras.length > 0) {
+          const backCam = cameras.find((c) => /back|rear|environment/i.test(c.label || ''));
+          cameraConfig = (backCam || cameras[0]).id;
+        }
+      } catch (_) {}
+
       await scanner.start(
-        { facingMode: 'environment' },
+        cameraConfig,
         { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
-          const scanned = decodedText.trim();
-          setQrToken(scanned);
-          stopQrScanner();
-          if (gpsCoordsRef.current) {
-            performVerification(scanned, gpsCoordsRef.current);
-          }
+          handleDecodedQr(decodedText);
         },
         () => {}
       );
     } catch (err) {
       html5QrRef.current = null;
       setScannerActive(false);
-      setScannerError('Camera permission unavailable or denied. You can still scan using another camera or paste the Permanent Office QR value below.');
+      setScannerError('Camera permission unavailable or no camera detected. Use "Scan QR Image" or enter the QR value below.');
+    }
+  };
+
+  const handleScanQrImageFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setScannerError('');
+    scanHandledRef.current = false;
+    try {
+      await stopQrScanner();
+      const fileScanner = new Html5Qrcode('emp-qr-file-decoder');
+      const decodedText = await fileScanner.scanFile(file, false);
+      try {
+        fileScanner.clear();
+      } catch (_) {}
+      await handleDecodedQr(decodedText);
+    } catch (err) {
+      scanHandledRef.current = false;
+      setScannerError('Could not read a valid Office QR code from the selected image.');
+    } finally {
+      e.target.value = '';
     }
   };
 
   /**
-   * Explicit user click starts unified Scan Office QR Code workflow (GPS + Camera QR Scanner)
+   * Explicit user click starts unified Scan Office QR workflow (GPS + Camera QR Scanner)
    */
   const handleOpenScanOfficeQr = () => {
     setScanPanelOpen(true);
     setGpsCoords(null);
     gpsCoordsRef.current = null;
+    qrTokenRef.current = '';
+    scanHandledRef.current = false;
+    setAutoStatusNote('');
     setGpsError('');
     setQrToken('');
     setScannerError('');
@@ -107,7 +184,7 @@ export default function EmployeeAttendanceSection({ currentUser }) {
 
     setCapturingGps(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const coords = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
@@ -116,6 +193,12 @@ export default function EmployeeAttendanceSection({ currentUser }) {
         gpsCoordsRef.current = coords;
         setGpsCoords(coords);
         setCapturingGps(false);
+
+        // If QR was already scanned while GPS was loading, auto-submit immediately without extra click!
+        if (qrTokenRef.current && !submittingRef.current) {
+          setAutoStatusNote('GPS fix acquired — automatically recording attendance now...');
+          await performVerification(qrTokenRef.current, coords);
+        }
       },
       (err) => {
         setCapturingGps(false);
@@ -132,13 +215,14 @@ export default function EmployeeAttendanceSection({ currentUser }) {
       {
         enableHighAccuracy: true,
         timeout: 15000,
-        maximumAge: 0,
+        maximumAge: 10000,
       }
     );
   };
 
   const performVerification = async (tokenValue, coordsObj) => {
     const cleanToken = String(tokenValue || '').trim();
+    if (submittingRef.current) return;
     if (!coordsObj) {
       setSubmitResult({ type: 'error', text: 'GPS location must be captured first. Please allow location access and retry.' });
       return;
@@ -149,6 +233,7 @@ export default function EmployeeAttendanceSection({ currentUser }) {
     }
 
     try {
+      submittingRef.current = true;
       setSubmitting(true);
       setSubmitResult({ type: '', text: '' });
 
@@ -162,23 +247,32 @@ export default function EmployeeAttendanceSection({ currentUser }) {
 
       // Immediately clear raw coordinates from client memory after backend verification
       gpsCoordsRef.current = null;
+      qrTokenRef.current = '';
+      scanHandledRef.current = false;
+      setAutoStatusNote('');
       setGpsCoords(null);
       setQrToken('');
       setScanPanelOpen(false);
       await stopQrScanner();
 
+      const actionLabel = res.data?.eventType === 'CHECK_OUT' ? 'CHECK-OUT RECORDED' : 'CHECK-IN RECORDED';
       setSubmitResult({
         type: 'success',
-        text: res.data?.message || 'Attendance verified and recorded successfully!',
+        text: `${actionLabel}: ${res.data?.message || 'Attendance verified and recorded successfully!'}`,
       });
       await fetchAttendanceStatus();
     } catch (err) {
+      scanHandledRef.current = false;
+      qrTokenRef.current = '';
+      setAutoStatusNote('');
+      setQrToken('');
       setSubmitResult({
         type: 'error',
         text: err.response?.data?.error || 'Attendance verification failed.',
       });
       await fetchAttendanceStatus();
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -205,6 +299,7 @@ export default function EmployeeAttendanceSection({ currentUser }) {
     officeEndDisplay: '7:00 PM',
     timezone: 'Asia/Kolkata',
   };
+  const officeQr = policy.officeQr || { qrConfigured: false, isActive: false };
   const currentStatus = statusData?.status || 'Not Checked In';
   const todayRec = statusData?.todayRecord;
   const historyList = statusData?.history || [];
@@ -325,18 +420,39 @@ export default function EmployeeAttendanceSection({ currentUser }) {
             </div>
           ) : (
             <>
-              <p style={{ fontSize: '13px', color: '#475569', marginBottom: '12px', lineHeight: '1.5' }}>
+              <p style={{ fontSize: '13px', color: '#475569', marginBottom: '10px', lineHeight: '1.5' }}>
                 Target Office: <strong>{policy.officeName}</strong> • Permitted Radius: <strong>{policy.allowedRadiusMeters}m</strong> • Required GPS Accuracy: <strong>&le; {policy.maxGpsAccuracyMeters}m</strong>
               </p>
 
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <span style={{ fontSize: '12.5px', color: '#475569' }}>Registered Office QR:</span>
+                {officeQr.qrConfigured && officeQr.isActive ? (
+                  <span className="emp-status-badge active" title={officeQr.qrLabel || 'Active Office Entrance QR'}>
+                    Active ({officeQr.qrCodeId})
+                  </span>
+                ) : officeQr.qrConfigured && !officeQr.isActive ? (
+                  <span className="emp-status-badge deactivated">
+                    Deactivated by Admin ({officeQr.qrCodeId})
+                  </span>
+                ) : (
+                  <span className="emp-status-badge pending-activation">
+                    Not Issued Yet
+                  </span>
+                )}
+              </div>
+
               <p style={{ fontSize: '13px', color: '#334155', marginBottom: '16px', lineHeight: '1.5' }}>
-                {currentStatus === 'Not Checked In' && (
+                {!officeQr.qrConfigured || !officeQr.isActive ? (
+                  <span style={{ color: '#B91C1C', fontWeight: '500' }}>
+                    {officeQr.qrConfigured
+                      ? 'The Permanent Office QR code is currently deactivated by Admin. Scanning is temporarily disabled.'
+                      : 'Admin has not issued the Permanent Office QR code yet.'}
+                  </span>
+                ) : currentStatus === 'Not Checked In' ? (
                   <>Scan the Permanent Office QR Code at the entrance to record today's <strong>Check-In</strong> automatically.</>
-                )}
-                {currentStatus === 'Checked In' && (
+                ) : currentStatus === 'Checked In' ? (
                   <>You are currently <strong>Checked In</strong>. Scan the same Permanent Office QR Code when leaving to record today's <strong>Check-Out</strong>.</>
-                )}
-                {currentStatus === 'Checked Out' && (
+                ) : (
                   <span style={{ color: '#15803D', fontWeight: '600' }}>
                     Today's attendance is completed (Checked In and Checked Out).
                   </span>
@@ -349,11 +465,11 @@ export default function EmployeeAttendanceSection({ currentUser }) {
                   className="btn-primary"
                   style={{ width: 'auto', padding: '11px 22px' }}
                   onClick={handleOpenScanOfficeQr}
-                  disabled={currentStatus === 'Checked Out' || submitting}
+                  disabled={!officeQr.qrConfigured || !officeQr.isActive || currentStatus === 'Checked Out' || submitting}
                 >
                   {currentStatus === 'Checked Out'
                     ? 'Attendance Completed Today'
-                    : 'Scan Office QR Code'}
+                    : 'Scan Office QR'}
                 </button>
               </div>
               <p style={{ fontSize: '11.5px', color: '#64748B', marginTop: '12px', marginBottom: 0 }}>
@@ -384,6 +500,9 @@ export default function EmployeeAttendanceSection({ currentUser }) {
               onClick={() => {
                 setScanPanelOpen(false);
                 gpsCoordsRef.current = null;
+                qrTokenRef.current = '';
+                scanHandledRef.current = false;
+                setAutoStatusNote('');
                 setGpsCoords(null);
                 setQrToken('');
                 stopQrScanner();
@@ -392,6 +511,12 @@ export default function EmployeeAttendanceSection({ currentUser }) {
               Cancel
             </button>
           </div>
+
+          {autoStatusNote && (
+            <div className="emp-alert emp-alert-success" style={{ marginBottom: '12px' }}>
+              <span>{autoStatusNote}</span>
+            </div>
+          )}
 
           <form onSubmit={handleSubmitVerification}>
             {/* Step 1: GPS Status */}
@@ -435,25 +560,39 @@ export default function EmployeeAttendanceSection({ currentUser }) {
             <div className="emp-qr-step-box" style={{ marginTop: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
                 <strong>2. Permanent Office QR Scanner:</strong>
-                {!scannerActive ? (
-                  <button
-                    type="button"
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {!scannerActive ? (
+                    <button
+                      type="button"
+                      className="btn-secondary-outline"
+                      onClick={startQrScanner}
+                      style={{ padding: '6px 12px', fontSize: '12px' }}
+                    >
+                      Open Camera Scanner
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-secondary-outline"
+                      onClick={stopQrScanner}
+                      style={{ padding: '6px 12px', fontSize: '12px' }}
+                    >
+                      Stop Camera
+                    </button>
+                  )}
+                  <label
                     className="btn-secondary-outline"
-                    onClick={startQrScanner}
-                    style={{ padding: '6px 12px', fontSize: '12px' }}
+                    style={{ padding: '6px 12px', fontSize: '12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
                   >
-                    Open Camera QR Scanner
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-secondary-outline"
-                    onClick={stopQrScanner}
-                    style={{ padding: '6px 12px', fontSize: '12px' }}
-                  >
-                    Stop Camera
-                  </button>
-                )}
+                    Scan QR Image
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleScanQrImageFile}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
               </div>
 
               {scannerError && (
@@ -465,35 +604,46 @@ export default function EmployeeAttendanceSection({ currentUser }) {
               <div
                 id="emp-qr-reader-region"
                 style={{
-                  maxWidth: '300px',
-                  margin: scannerActive ? '0 auto 14px auto' : '0',
-                  display: scannerActive ? 'block' : 'none',
+                  width: '100%',
+                  maxWidth: '320px',
+                  minHeight: scannerActive ? '240px' : '0px',
+                  margin: scannerActive ? '0 auto 14px auto' : '0 auto',
+                  overflow: 'hidden',
+                  borderRadius: '10px',
                 }}
               />
+              <div id="emp-qr-file-decoder" style={{ display: 'none' }} />
 
               <div className="form-group">
-                <label>Scanned Office QR Code Value</label>
+                <label>Scanned Office QR Code Value (Manual Fallback Only)</label>
                 <input
                   type="text"
                   required
                   value={qrToken}
-                  onChange={(e) => setQrToken(e.target.value)}
-                  placeholder="Scan entrance QR with camera or paste office QR code value..."
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQrToken(val);
+                    qrTokenRef.current = val;
+                  }}
+                  placeholder="Camera & QR Image scans auto-submit automatically; paste here only as manual fallback..."
                 />
               </div>
             </div>
 
-            <div style={{ marginTop: '18px', display: 'flex', gap: '12px' }}>
+            <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <button
                 type="submit"
-                className="btn-primary"
-                style={{ width: 'auto', padding: '11px 24px' }}
+                className="btn-secondary-outline"
+                style={{ width: 'auto', padding: '9px 18px' }}
                 disabled={submitting || capturingGps || !gpsCoords || !qrToken.trim()}
               >
                 {submitting
-                  ? 'Verifying Location & QR...'
-                  : 'Verify & Record Attendance'}
+                  ? 'Recording Attendance...'
+                  : 'Submit Manual QR Fallback'}
               </button>
+              <span style={{ fontSize: '12px', color: '#64748B' }}>
+                No extra click needed after camera or QR image scan — attendance submits automatically once scanned and GPS is ready.
+              </span>
             </div>
           </form>
         </div>
