@@ -1,12 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { BACKEND_URL } from '../config';
 
-const BACKEND_URL =
-  import.meta.env.VITE_BACKEND_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:5000';
-
-export default function AccountActivationModal({ token, onClose, onSuccessLogin }) {
+export default function AccountActivationModal({ token, onClose, onSuccessLogin, onRedirectToLogin }) {
   const [loading, setLoading] = useState(true);
   const [verifyError, setVerifyError] = useState('');
   const [employee, setEmployee] = useState(null);
@@ -67,10 +63,12 @@ export default function AccountActivationModal({ token, onClose, onSuccessLogin 
         confirmPassword,
       });
 
-      setSuccessMsg('Account activated successfully! Logging you into the Employee Portal...');
+      setSuccessMsg('Account activated successfully! Redirecting you to the Employee Login page...');
 
       setTimeout(() => {
-        if (res.data?.user && onSuccessLogin) {
+        if (onRedirectToLogin) {
+          onRedirectToLogin(res.data?.user || null);
+        } else if (res.data?.user && onSuccessLogin) {
           onSuccessLogin(res.data.user);
         } else {
           onClose();
@@ -153,7 +151,7 @@ export default function AccountActivationModal({ token, onClose, onSuccessLogin 
                   >
                     {successMsg}
                   </div>
-                  <p style={{ color: '#64748B', fontSize: '13px' }}>Redirecting to your employee dashboard...</p>
+                  <p style={{ color: '#64748B', fontSize: '13px' }}>Redirecting to the Employee Login page...</p>
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="auth-form">

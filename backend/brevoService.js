@@ -10,6 +10,7 @@
  */
 
 const crypto = require('crypto');
+const { resolveFrontendUrl, buildActivationUrl } = require('./urlConfig');
 
 class BrevoService {
   constructor() {
@@ -31,13 +32,8 @@ class BrevoService {
     return (process.env.BREVO_SENDER_NAME || 'AIMV Tech HR Team').trim();
   }
 
-  getPortalUrl() {
-    return (
-      process.env.EMPLOYEE_PORTAL_URL ||
-      process.env.FRONTEND_URL ||
-      process.env.FRONTEND_BASE_URL ||
-      'http://localhost:5173'
-    ).replace(/\/$/, '');
+  getPortalUrl(req = null) {
+    return resolveFrontendUrl({ req });
   }
 
   isConfigured() {
@@ -53,7 +49,12 @@ class BrevoService {
     const isConfigured = this.isConfigured();
     const senderEmail = this.getSenderEmail();
     const senderName = this.getSenderName();
-    const portalUrl = this.getPortalUrl();
+    let portalUrl = '';
+    try {
+      portalUrl = this.getPortalUrl();
+    } catch (err) {
+      portalUrl = `CONFIGURATION ERROR: ${err.message}`;
+    }
 
     const diagnostics = {
       provider: 'brevo',
@@ -376,15 +377,16 @@ AIMV Tech HR Team`;
     activationToken,
     portalUrl: customPortalUrl,
     activationUrl: customActivationUrl,
+    req = null,
   }) {
     if (!personalEmail) {
       throw new Error('Personal email address is required to deliver the employee account activation link.');
     }
 
-    const portalUrl = customPortalUrl || this.getPortalUrl();
+    const portalUrl = resolveFrontendUrl({ req, overrideUrl: customPortalUrl });
     const activationUrl =
       customActivationUrl ||
-      `${portalUrl}?activate=${encodeURIComponent(activationToken)}`;
+      buildActivationUrl({ req, portalUrl, activationToken });
 
     const subject = 'Welcome to AIMV Tech – Activate Your Employee Account';
     const htmlContent = this.generateActivationHtml({

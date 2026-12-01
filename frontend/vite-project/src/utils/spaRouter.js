@@ -54,7 +54,7 @@ export function normalizePathname(rawPath = '/') {
 export function matchRoute(rawPath = window.location.pathname) {
   const path = normalizePathname(rawPath);
 
-  if (path === '/' || path === '/activate') {
+  if (path === '/' || path === '/activate' || path === '/activate-account') {
     return { kind: 'public', page: 'landing', path };
   }
   if (path === '/login') {

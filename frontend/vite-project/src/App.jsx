@@ -209,6 +209,15 @@ export default function App() {
     applyAuthenticatedUser(user);
   };
 
+  const handleActivationRedirectToLogin = () => {
+    setActivationToken('');
+    setAuthModalPortal('user');
+    setAdminOnly(false);
+    setInitialRegisterMode(false);
+    setIsAuthModalOpen(true);
+    navigateTo('/login', { replace: true });
+  };
+
   const handleOpenAuth = (portal = 'user', isOnlyAdmin = false, isRegister = false) => {
     const isAdm = isOnlyAdmin || portal === 'admin';
     setAuthModalPortal(isAdm ? 'admin' : portal);
@@ -260,6 +269,7 @@ export default function App() {
           token={activationToken}
           onClose={handleCloseActivation}
           onSuccessLogin={handleActivationLoginSuccess}
+          onRedirectToLogin={handleActivationRedirectToLogin}
         />
       </>
     );

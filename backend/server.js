@@ -12,6 +12,7 @@ const googleDriveService = require('./googleDriveService');
 const cloudStorageService = require('./cloudStorageService');
 const emailService = require('./emailService');
 const brevoService = require('./brevoService');
+const { resolveFrontendUrl } = require('./urlConfig');
 const oauthStateManager = require('./oauthStateManager');
 const supabaseStorageService = require('./supabaseStorageService');
 const supabaseClientManager = require('./supabaseClient');
@@ -1379,6 +1380,7 @@ app.post('/api/admin/employees', async (req, res) => {
     // 7. Dispatch Activation Email via Brevo API
     let emailResult = null;
     try {
+      const resolvedPortalUrl = resolveFrontendUrl({ req });
       emailResult = await brevoService.sendActivationEmail({
         employeeName: createdUser.name,
         employeeId: createdUser.id || `EMP-${cleanUsername}`,
@@ -1386,6 +1388,8 @@ app.post('/api/admin/employees', async (req, res) => {
         officialEmail: createdUser.email,
         username: cleanUsername,
         activationToken: rawActivationToken,
+        portalUrl: resolvedPortalUrl,
+        req,
       });
     } catch (sendErr) {
       emailResult = {
@@ -1515,6 +1519,7 @@ async function handleResendActivation(req, res) {
 
     console.log(`[Admin] Resending activation email for employee ${user.name} (${recipient})`);
 
+    const resolvedPortalUrl = resolveFrontendUrl({ req });
     const emailResult = await brevoService.sendActivationEmail({
       employeeName: user.name,
       employeeId: user.id || `EMP-${user.username}`,
@@ -1522,6 +1527,8 @@ async function handleResendActivation(req, res) {
       officialEmail: user.email,
       username: user.username,
       activationToken: rawActivationToken,
+      portalUrl: resolvedPortalUrl,
+      req,
     });
 
     if (emailResult.success) {
@@ -4066,10 +4073,10 @@ app.post('/api/supabase/migrate', async (req, res) => {
 
 function sendOAuthRedirect(req, res, { status, message, userEmail = null, liveTest = null, statusCode = null }) {
   const isJson = req.query.json === 'true' || req.headers.accept?.includes('application/json');
-  const frontendBase =
-    process.env.FRONTEND_BASE_URL ||
-    process.env.FRONTEND_URL ||
-    'http://localhost:5173';
+  let frontendBase = 'http://localhost:5173';
+  try {
+    frontendBase = resolveFrontendUrl({ req });
+  } catch (_) {}
 
   let redirectUrl;
   try {

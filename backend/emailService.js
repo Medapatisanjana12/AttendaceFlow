@@ -1,6 +1,7 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 const brevoService = require('./brevoService');
+const { resolveFrontendUrl, buildActivationUrl } = require('./urlConfig');
 
 class EmailService {
   constructor() {
@@ -72,12 +73,8 @@ class EmailService {
     return 'none';
   }
 
-  getFrontendBaseUrl() {
-    return (
-      process.env.FRONTEND_URL ||
-      process.env.FRONTEND_BASE_URL ||
-      'http://localhost:5173'
-    ).replace(/\/$/, '');
+  getFrontendBaseUrl(req = null) {
+    return resolveFrontendUrl({ req });
   }
 
   /**
@@ -248,14 +245,15 @@ class EmailService {
     username,
     activationToken,
     companyName = 'Workly Enterprise',
+    req = null,
   }) {
     if (!personalEmail) {
       throw new Error('Personal email address is required for onboarding activation email delivery.');
     }
 
     const client = this.getClient();
-    const portalUrl = this.getFrontendBaseUrl();
-    const activationLink = `${portalUrl}?activate=${encodeURIComponent(activationToken)}`;
+    const portalUrl = this.getFrontendBaseUrl(req);
+    const activationLink = buildActivationUrl({ req, portalUrl, activationToken });
 
     const subject = `Activate Your ${companyName} Account – ${employeeName}`;
     const html = this.generateActivationHtml({
