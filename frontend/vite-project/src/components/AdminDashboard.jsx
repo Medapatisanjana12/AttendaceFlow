@@ -6,10 +6,27 @@ import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
 import AttachmentManager from './AttachmentManager';
 import EmployeeProfileModal from './EmployeeProfileModal';
 import DepartmentsView from './DepartmentsView';
+import AdminAttendanceLocationPanel from './AdminAttendanceLocationPanel';
+import HrdCategoryFormFields, {
+  createEmptyInternDetails,
+  createEmptyCompany,
+  createDefaultReferences,
+} from './HrdCategoryFormFields';
 
-export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
-  // Navigation State
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'attendance' | 'departments' | 'directory' | 'documents' | 'allocation' | 'submissions'
+export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, routeTab, onNavigateTab }) {
+  // Navigation State synced with URL route
+  const [activeTab, setActiveTabState] = useState(routeTab || 'dashboard'); // 'dashboard' | 'attendance' | 'departments' | 'directory' | 'documents' | 'allocation' | 'submissions'
+
+  useEffect(() => {
+    if (routeTab && routeTab !== activeTab) {
+      setActiveTabState(routeTab);
+    }
+  }, [routeTab]);
+
+  const setActiveTab = (nextTab) => {
+    setActiveTabState(nextTab);
+    if (onNavigateTab) onNavigateTab(nextTab);
+  };
   const [departments, setDepartments] = useState([]);
   const [addDeptTrigger, setAddDeptTrigger] = useState(0);
 
@@ -33,7 +50,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
   const [userModules, setUserModules] = useState([]);
   const [selectedUserFilter, setSelectedUserFilter] = useState('All');
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
-  const [selectedDept, setSelectedDept] = useState(null); // null (closed) | 'IT' | 'HRD' | 'Marketing'
+  const [selectedDept, setSelectedDept] = useState('All'); // 'All' | 'IT' | 'HRD' | 'Finance' | 'Marketing' | custom code
   const [allocationDept, setAllocationDept] = useState('All');
 
   // Employee Profile & Document Modal State
@@ -55,6 +72,11 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
   const [newEmpPersonalEmail, setNewEmpPersonalEmail] = useState('');
   const [newEmpPassword, setNewEmpPassword] = useState('');
   const [newEmpDept, setNewEmpDept] = useState('IT');
+  const [newEmpCategory, setNewEmpCategory] = useState('EXPERIENCED');
+  const [newEmpPersonalDetails, setNewEmpPersonalDetails] = useState({ dateOfBirth: '', gender: '', residentialAddress: '' });
+  const [newEmpInternDetails, setNewEmpInternDetails] = useState(createEmptyInternDetails('IT'));
+  const [newEmpPrevCompanies, setNewEmpPrevCompanies] = useState([createEmptyCompany()]);
+  const [newEmpReferences, setNewEmpReferences] = useState(createDefaultReferences());
   const [isAddingEmp, setIsAddingEmp] = useState(false);
   const [empModalMsg, setEmpModalMsg] = useState({ type: '', text: '' });
 
@@ -343,20 +365,32 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
     if (!assignedTo || !title) return;
 
     try {
+      const assignedMember = userModules.find(
+        (m) =>
+          (m.name || '').toLowerCase() === assignedTo.trim().toLowerCase() ||
+          (m.email || '').toLowerCase() === assignedTo.trim().toLowerCase()
+      );
+      const resolvedTaskDept =
+        (allocationDept && allocationDept !== 'All' ? allocationDept : '') ||
+        assignedMember?.department ||
+        '';
+
       const res = await axios.post(`${API_BASE_URL}/tasks`, {
         assignedTo,
         title,
         description,
         deadline: deadline ? new Date(deadline).toISOString() : '',
         adminAttachment: adminDocAttachment.trim(),
+        department: resolvedTaskDept,
       });
 
-      // If a document was attached by admin, upload directly to Google Drive
+      // If a document was attached by admin, upload securely to Supabase (task + department storage)
       if (adminDocFile && res.data?.id) {
         try {
           const formData = new FormData();
           formData.append('file', adminDocFile);
           formData.append('taskId', res.data.id);
+          formData.append('department', resolvedTaskDept);
           formData.append('uploadDirection', 'Admin_to_User');
           formData.append('uploadedBy', adminUser?.name || 'Administrator');
           formData.append('uploadedRole', 'admin');
@@ -452,10 +486,15 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         email: newEmpEmail.trim().toLowerCase(),
         personalEmail: newEmpPersonalEmail.trim().toLowerCase(),
         department: newEmpDept,
-        position: newEmpPosition.trim() || (newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : 'Marketing Associate'),
+        position: newEmpPosition.trim() || (newEmpCategory === 'INTERN' ? 'Intern' : newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : 'Marketing Associate'),
         joiningDate: newEmpJoiningDate || new Date().toISOString().split('T')[0],
         contactNumber: newEmpContact.trim(),
         resume: newEmpResume.trim(),
+        employeeCategory: newEmpCategory,
+        personalDetails: newEmpPersonalDetails,
+        internDetails: newEmpCategory === 'INTERN' ? { ...newEmpInternDetails, assignedDepartment: newEmpInternDetails.assignedDepartment || newEmpDept } : {},
+        previousCompanies: newEmpCategory === 'EXPERIENCED' ? newEmpPrevCompanies : [],
+        professionalReferences: newEmpCategory === 'EXPERIENCED' ? newEmpReferences : [],
       });
 
       if (res.data?.warning) {
@@ -482,6 +521,11 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         setNewEmpEmail('');
         setNewEmpPersonalEmail('');
         setNewEmpPassword('');
+        setNewEmpCategory('EXPERIENCED');
+        setNewEmpPersonalDetails({ dateOfBirth: '', gender: '', residentialAddress: '' });
+        setNewEmpInternDetails(createEmptyInternDetails('IT'));
+        setNewEmpPrevCompanies([createEmptyCompany()]);
+        setNewEmpReferences(createDefaultReferences());
         setEmpModalMsg({ type: '', text: '' });
         fetchUserModules();
         fetchAttendanceLogs();
@@ -1139,132 +1183,8 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         ---------------------------------------------------- */}
         {activeTab === 'attendance' && (
           <div className="formal-view-container">
-            {/* Attendance KPI Summary */}
-            <div className="attendance-kpi-row">
-              <div className="att-kpi-card">
-                <span className="att-kpi-label">Active Staff Monitored</span>
-                <strong className="att-kpi-value">{attendanceLogs.length}</strong>
-                <span className="att-kpi-sub">100% Present Today</span>
-              </div>
-              <div className="att-kpi-card green">
-                <span className="att-kpi-label">Attendance Rate</span>
-                <strong className="att-kpi-value">100%</strong>
-                <span className="att-kpi-sub">All checked in</span>
-              </div>
-              <div className="att-kpi-card orange">
-                <span className="att-kpi-label">Active Work Engagement</span>
-                <strong className="att-kpi-value">
-                  {attendanceLogs.filter((a) => a.inProgressCount > 0 || a.totalAssigned > 0).length} Members
-                </strong>
-                <span className="att-kpi-sub">On current deliverables</span>
-              </div>
-            </div>
-
-            {/* Attendance Table Card */}
-            <div className="card">
-              <div className="table-header-flex">
-                <div>
-                  <h3 className="section-card-title">Employee Attendance & Activity Log</h3>
-                  <p className="section-card-subtitle">
-                    Real-time operational status, daily check-in time, and delivery pace.
-                  </p>
-                </div>
-
-                <div className="filter-controls-row">
-                  <div className="filter-pills">
-                    {['All', 'IT', 'HRD', 'Marketing'].map((dept) => (
-                      <button
-                        key={dept}
-                        type="button"
-                        className={attendanceDeptFilter === dept ? 'pill active' : 'pill'}
-                        onClick={() => setAttendanceDeptFilter(dept)}
-                      >
-                        {dept === 'All' ? 'All Depts' : dept}
-                      </button>
-                    ))}
-                  </div>
-
-                  <input
-                    type="text"
-                    placeholder="Search employee name..."
-                    value={attendanceSearch}
-                    onChange={(e) => setAttendanceSearch(e.target.value)}
-                    className="formal-search-input"
-                  />
-                </div>
-              </div>
-
-              <div className="table-wrapper">
-                <table className="admin-master-table">
-                  <thead>
-                    <tr>
-                      <th>Employee Profile</th>
-                      <th>Department</th>
-                      <th>Attendance Status</th>
-                      <th>Check-in Time</th>
-                      <th>Current Work Status</th>
-                      <th>Tasks Velocity</th>
-                      <th>Last Active</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {attendanceLogs
-                      .filter((emp) => {
-                        const matchesDept = attendanceDeptFilter === 'All' || emp.department === attendanceDeptFilter;
-                        const matchesSearch = !attendanceSearch || emp.name.toLowerCase().includes(attendanceSearch.toLowerCase());
-                        return matchesDept && matchesSearch;
-                      })
-                      .map((emp) => (
-                        <tr key={emp.userId}>
-                          <td>
-                            <div className="att-profile-cell">
-                              <div className="att-avatar">
-                                {emp.name.slice(0, 2).toUpperCase()}
-                              </div>
-                              <div>
-                                <strong className="att-emp-name">{emp.name}</strong>
-                                <span className="att-emp-email">@{emp.username} • {emp.email}</span>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <span className={`dept-badge ${emp.department.toLowerCase()}`}>
-                              {emp.department}
-                            </span>
-                          </td>
-                          <td>
-                            <span className="attendance-pill present">
-                              <span className="dot" /> Present
-                            </span>
-                          </td>
-                          <td>
-                            <span className="checkin-time-text">{emp.checkInTime}</span>
-                          </td>
-                          <td>
-                            <span className={`work-status-badge ${emp.inProgressCount > 0 ? 'working' : 'ready'}`}>
-                              {emp.workStatus}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="velocity-cell">
-                              <span>{emp.completedCount} / {emp.totalAssigned} done</span>
-                              <div className="mini-progress-bar">
-                                <div
-                                  className="mini-progress-fill"
-                                  style={{ width: `${emp.completionRate}%` }}
-                                />
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <span className="last-active-text">{emp.lastActive}</span>
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            {/* Real GPS + Rotating QR, Office Timings, KPIs, Daily Classification Dashboard & Audit Log */}
+            <AdminAttendanceLocationPanel />
           </div>
         )}
 
@@ -1292,268 +1212,238 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         ---------------------------------------------------- */}
         {activeTab === 'directory' && (
           <div className="formal-view-container">
-            {/* Department Metric Cards - Dynamically driven from Departments */}
             {(() => {
               const activeDepts = departments.filter((d) => d.status !== 'Archived');
               const deptList = activeDepts.length > 0
                 ? activeDepts
                 : [
-                    { code: 'IT', name: 'Information Technology', description: 'Software development, bug fixes, architecture & infrastructure' },
-                    { code: 'HRD', name: 'Human Resource Development', description: 'Talent management, compliance, onboarding & team performance' },
-                    { code: 'Marketing', name: 'Marketing & Growth', description: 'Brand visibility, campaigns, digital outreach & client proposals' },
+                    { code: 'IT', name: 'Information Technology' },
+                    { code: 'HRD', name: 'Human Resource Development' },
+                    { code: 'Finance', name: 'Finance & Accounts' },
+                    { code: 'Marketing', name: 'Marketing & Growth' },
                   ];
 
-              return (
-                <>
-                  <div className="dept-summary-row">
-                    {deptList.map((dept) => {
-                      const code = dept.code;
-                      const slugClass = code.toLowerCase() === 'marketing' ? 'mkt' : code.toLowerCase();
-                      const membersInDept = userModules.filter(
-                        (m) => (m.department || 'IT').toLowerCase() === code.toLowerCase() || (m.department || '').toLowerCase() === dept.name.toLowerCase()
-                      );
-                      return (
-                        <div
-                          key={dept.id || code}
-                          className={`dept-summary-card ${slugClass} ${selectedDept === code ? 'active' : ''}`}
-                          onClick={() => setSelectedDept(selectedDept === code ? null : code)}
-                          role="button"
-                          tabIndex={0}
-                          style={{ cursor: 'pointer' }}
-                        >
-                          <div className="dept-card-top">
-                            <span className="dept-tag">{code} Department</span>
-                            <span className="dept-open-status-hint">
-                              {selectedDept === code ? 'Open' : 'Click to Open'}
-                            </span>
-                          </div>
-                          <h3>{dept.name}</h3>
-                          <p>{dept.description}</p>
-                          <div className="dept-card-stats">
-                            <span>{membersInDept.length} Members</span>
-                            <span>•</span>
-                            <span>{membersInDept.reduce((acc, m) => acc + (m.totalAssigned || 0), 0)} Tasks</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+              const activeDeptFilter = selectedDept || 'All';
+              const q = memberSearchQuery.trim().toLowerCase();
 
-                  {/* Department-Gated: Show prompt when no department is open */}
-                  {!selectedDept ? (
-                    <div className="dept-gated-placeholder">
-                      <h3 className="dept-gated-title">Select a Department to View Employee Details</h3>
-                      <p className="dept-gated-desc">
-                        Employee profiles and details are kept organized by department. Click any department card above to open its employee directory.
-                      </p>
-                      <div className="dept-quick-open-buttons">
-                        {deptList.map((dept) => {
-                          const code = dept.code;
-                          const slugClass = code.toLowerCase() === 'marketing' ? 'mkt' : code.toLowerCase();
+              const filteredEmployees = userModules.filter((m) => {
+                const mDept = (m.department || 'IT').trim();
+                const empCode = (m.employeeCode || `EMP-${m.userId || m.id || ''}`).toLowerCase();
+                const deptObj = deptList.find(
+                  (d) => d.code.toLowerCase() === mDept.toLowerCase() || d.name.toLowerCase() === mDept.toLowerCase()
+                );
+
+                const matchesDept =
+                  activeDeptFilter === 'All' ||
+                  mDept.toLowerCase() === activeDeptFilter.toLowerCase() ||
+                  (deptObj && deptObj.code.toLowerCase() === activeDeptFilter.toLowerCase()) ||
+                  (deptObj && deptObj.name.toLowerCase() === activeDeptFilter.toLowerCase());
+
+                const matchesQuery =
+                  !q ||
+                  (m.name || '').toLowerCase().includes(q) ||
+                  empCode.includes(q) ||
+                  String(m.userId || m.id || '').toLowerCase().includes(q) ||
+                  (m.email || '').toLowerCase().includes(q) ||
+                  (m.personalEmail || '').toLowerCase().includes(q) ||
+                  mDept.toLowerCase().includes(q) ||
+                  (deptObj?.name || '').toLowerCase().includes(q) ||
+                  (m.position || '').toLowerCase().includes(q);
+
+                return matchesDept && matchesQuery;
+              });
+
+              return (
+                <div className="card directory-table-card">
+                  {/* Search, Department Filter & Add Employee Controls */}
+                  <div className="directory-controls-bar">
+                    <div className="directory-controls-left">
+                      <div className="directory-heading-wrap">
+                        <h3 className="section-card-title">Employee Directory</h3>
+                        <span className="directory-count-pill">
+                          {filteredEmployees.length} of {userModules.length} Employees
+                        </span>
+                      </div>
+                      <div className="directory-filter-pills">
+                        <button
+                          type="button"
+                          className={activeDeptFilter === 'All' ? 'pill active' : 'pill'}
+                          onClick={() => setSelectedDept('All')}
+                        >
+                          All Departments ({userModules.length})
+                        </button>
+                        {deptList.map((d) => {
                           const count = userModules.filter(
-                            (m) => (m.department || 'IT').toLowerCase() === code.toLowerCase()
+                            (m) =>
+                              (m.department || 'IT').toLowerCase() === d.code.toLowerCase() ||
+                              (m.department || '').toLowerCase() === d.name.toLowerCase()
                           ).length;
                           return (
                             <button
-                              key={dept.id || code}
+                              key={d.id || d.code}
                               type="button"
-                              className={`btn-open-dept-pill ${slugClass}`}
-                              onClick={() => setSelectedDept(code)}
+                              className={activeDeptFilter.toLowerCase() === d.code.toLowerCase() ? 'pill active' : 'pill'}
+                              onClick={() => setSelectedDept(d.code)}
                             >
-                              Open {code} Department ({count})
+                              {d.code} ({count})
                             </button>
                           );
                         })}
                       </div>
                     </div>
-                  ) : (
-                    <>
-                      {/* Department Filter & Action Bar */}
-                      <div className="directory-action-bar">
-                        <div className="filter-pills">
-                          <span className="active-dept-label">
-                            Viewing: <strong>{selectedDept} Department</strong>
-                          </span>
-                          {deptList.map((d) => (
-                            <button
-                              key={d.id || d.code}
-                              type="button"
-                              className={selectedDept === d.code ? 'pill active' : 'pill'}
-                              onClick={() => setSelectedDept(d.code)}
-                            >
-                              {d.code} Dept
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            className="pill pill-close-dept"
-                            onClick={() => setSelectedDept(null)}
-                            title="Close department directory"
-                          >
-                            Close Department
-                          </button>
-                        </div>
 
-                        <div className="dir-search-wrap">
-                          <input
-                            type="text"
-                            placeholder={`Search ${selectedDept} by name or email...`}
-                            value={memberSearchQuery}
-                            onChange={(e) => setMemberSearchQuery(e.target.value)}
-                            className="formal-search-input"
-                          />
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            onClick={() => setShowAddEmpModal(true)}
-                          >
-                            + Add New Employee
-                          </button>
-                        </div>
-                      </div>
+                    <div className="directory-controls-right">
+                      <select
+                        className="formal-select directory-dept-select"
+                        value={activeDeptFilter}
+                        onChange={(e) => setSelectedDept(e.target.value)}
+                        aria-label="Filter by Department"
+                      >
+                        <option value="All">All Departments</option>
+                        {deptList.map((d) => (
+                          <option key={d.id || d.code} value={d.code}>
+                            {d.name} ({d.code})
+                          </option>
+                        ))}
+                      </select>
 
-                      {/* Employee Directory Cards Grid */}
-                      <div className="user-modules-grid">
-                        {userModules
-                          .filter((m) => {
-                            const mDept = m.department || 'IT';
-                            const matchesDept = mDept.toLowerCase() === selectedDept.toLowerCase();
-                            const q = memberSearchQuery.toLowerCase();
-                            const matchesQuery = !q || m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
-                            return matchesDept && matchesQuery;
-                          })
-                .map((m) => {
-                  const dept = m.department || 'IT';
-                  const initials = m.name.slice(0, 2).toUpperCase();
+                      <input
+                        type="text"
+                        placeholder="Search by Name, ID, Email, or Department..."
+                        value={memberSearchQuery}
+                        onChange={(e) => setMemberSearchQuery(e.target.value)}
+                        className="formal-search-input directory-search-input"
+                        aria-label="Search Employees"
+                      />
 
-                  return (
-                    <div key={m.userId || m.email} className="user-module-card employee-directory-card">
-                      <div className="module-top">
-                        <div className="member-avatar">{initials}</div>
-                        <div className="member-meta">
-                          <div className="emp-card-header-row">
-                            <h4>{m.name}</h4>
-                            <span className={`emp-status-badge ${(m.accountStatus || 'Active').toLowerCase()}`}>
-                              {m.accountStatus || 'Active'}
-                            </span>
-                          </div>
-                          <span className="member-email">@{m.username}</span>
-                          <div className="emp-card-tags-flex">
-                            <span className={`dept-badge ${dept.toLowerCase()}`}>{dept}</span>
-                            <span
-                              className={`email-delivery-badge ${(m.onboardingEmailStatus || 'Sent').toLowerCase()}`}
-                              title={m.onboardingEmailSentAt ? `Sent on ${new Date(m.onboardingEmailSentAt).toLocaleDateString()}` : ''}
-                            >
-                              Email: {m.onboardingEmailStatus || 'Sent'}
-                            </span>
-                            <span className="emp-docs-pill">
-                              {m.documentsCount || 0} Docs
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Employee Profile Details */}
-                      <div className="emp-card-details">
-                        <div className="emp-detail-row">
-                          <span className="emp-detail-label">Position:</span>
-                          <span className="emp-detail-value emp-position-badge">
-                            {m.position || (dept === 'IT' ? 'Software Engineer' : dept === 'HRD' ? 'HR Specialist' : 'Marketing Associate')}
-                          </span>
-                        </div>
-
-                        <div className="emp-detail-row">
-                          <span className="emp-detail-label">Official Email:</span>
-                          <span className="emp-detail-value emp-email-text" title={m.email}>{m.email}</span>
-                        </div>
-
-                        <div className="emp-detail-row">
-                          <span className="emp-detail-label">Personal Email:</span>
-                          <span className="emp-detail-value emp-email-text highlight-personal" title={m.personalEmail || m.email}>
-                            {m.personalEmail || m.email}
-                          </span>
-                        </div>
-
-                        <div className="emp-detail-row">
-                          <span className="emp-detail-label">Joining Date:</span>
-                          <span className="emp-detail-value">{m.joiningDate || '—'}</span>
-                        </div>
-
-                        <div className="emp-detail-row">
-                          <span className="emp-detail-label">Contact:</span>
-                          <span className="emp-detail-value">{m.contactNumber || '—'}</span>
-                        </div>
-
-                        <div className="emp-detail-row resume-row">
-                          <span className="emp-detail-label">Resume:</span>
-                          {m.resume ? (
-                            <a
-                              href={m.resume.startsWith('/') ? `${BACKEND_URL}${m.resume}` : m.resume}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="emp-resume-link"
-                              title="Click to view full employee resume"
-                            >
-                              View Resume
-                            </a>
-                          ) : (
-                            <span className="emp-no-resume">— No resume —</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Employee Card Action Buttons */}
-                      <div className="emp-card-actions">
-                        <button
-                          type="button"
-                          className="btn-emp-action primary"
-                          onClick={() => {
-                            setSelectedEmpForProfile(m);
-                            setProfileModalInitialTab('personal');
-                          }}
-                        >
-                          View Profile
-                        </button>
-
-                        <button
-                          type="button"
-                          className="btn-emp-action docs"
-                          onClick={() => {
-                            setSelectedEmpForProfile(m);
-                            setProfileModalInitialTab('documents');
-                          }}
-                        >
-                          Documents ({m.documentsCount || 0})
-                        </button>
-
-                        <button
-                          type="button"
-                          className={`btn-emp-action ${m.accountStatus === 'Deactivated' ? 'activate' : 'deactivate'}`}
-                          onClick={() => handleQuickToggleStatus(m)}
-                          title={m.accountStatus === 'Deactivated' ? 'Reactivate this employee account' : 'Deactivate employee account'}
-                        >
-                          {m.accountStatus === 'Deactivated' ? 'Activate' : 'Deactivate'}
-                        </button>
-
-                        {m.accountStatus === 'Pending Activation' || m.onboardingEmailStatus !== 'Activated' ? (
-                          <button
-                            type="button"
-                            className="btn-emp-action secondary"
-                            onClick={() => handleQuickResendActivation(m)}
-                            disabled={resendingEmpId === (m.userId || m.id)}
-                            title="Resend activation email via Brevo"
-                          >
-                            {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
-                          </button>
-                        ) : null}
-                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary directory-add-btn"
+                        onClick={() => setShowAddEmpModal(true)}
+                      >
+                        + Add New Employee
+                      </button>
                     </div>
-                  );
-                })}
-            </div>
-              </>
-            )}
-                </>
+                  </div>
+
+                  {/* Structured Row-Wise Employee Directory Table */}
+                  {filteredEmployees.length === 0 ? (
+                    <div className="dept-empty-panel" style={{ marginTop: '12px' }}>
+                      <h4>No matching employees found</h4>
+                      <p>
+                        {q || activeDeptFilter !== 'All'
+                          ? 'Try clearing the search query or selecting All Departments.'
+                          : 'Use "+ Add New Employee" to register your first employee account.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="table-responsive directory-table-scroll">
+                      <table className="formal-table directory-table">
+                        <thead>
+                          <tr>
+                            <th>Employee ID</th>
+                            <th>Employee Name</th>
+                            <th>Email Address</th>
+                            <th>Department</th>
+                            <th>Designation</th>
+                            <th>Joining Date</th>
+                            <th>Employment Status</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredEmployees.map((m) => {
+                            const dept = m.department || 'IT';
+                            const empCode = m.employeeCode || `EMP-${m.userId || m.id || 'N/A'}`;
+                            const statusLabel = m.accountStatus || 'Active';
+                            const statusSlug = statusLabel.toLowerCase().replace(/\s+/g, '-');
+                            const designation =
+                              m.position ||
+                              (dept === 'IT'
+                                ? 'Software Engineer'
+                                : dept === 'HRD'
+                                  ? 'HR Specialist'
+                                  : dept === 'Finance'
+                                    ? 'Finance Analyst'
+                                    : 'Marketing Associate');
+
+                            return (
+                              <tr key={m.userId || m.id || m.email}>
+                                <td className="dir-col-id">
+                                  <span className="dir-emp-id-badge">{empCode}</span>
+                                </td>
+                                <td className="dir-col-name">
+                                  <div className="dir-name-primary" title={m.name}>{m.name}</div>
+                                  <div className="dir-username-sub">@{m.username}</div>
+                                </td>
+                                <td className="dir-col-email">
+                                  <div className="dir-email-primary" title={m.email}>{m.email}</div>
+                                  {m.personalEmail && m.personalEmail.toLowerCase() !== (m.email || '').toLowerCase() && (
+                                    <div className="dir-email-secondary" title={`Personal: ${m.personalEmail}`}>
+                                      Personal: {m.personalEmail}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="dir-col-dept">
+                                  <span className={`dept-badge ${dept.toLowerCase()}`}>{dept}</span>
+                                </td>
+                                <td className="dir-col-designation">
+                                  <span className="dir-designation-text" title={designation}>{designation}</span>
+                                  <div>
+                                    <span className={`emp-category-badge ${(m.employeeCategory || 'EXPERIENCED').toLowerCase()}`}>
+                                      {m.employeeCategory === 'INTERN' ? 'Intern' : 'Experienced'}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="dir-col-date">
+                                  {m.joiningDate || '—'}
+                                </td>
+                                <td className="dir-col-status">
+                                  <span className={`emp-status-badge ${statusSlug}`}>
+                                    {statusLabel}
+                                  </span>
+                                </td>
+                                <td className="dir-col-actions">
+                                  <div className="dir-actions-row">
+                                    <button
+                                      type="button"
+                                      className="btn-tbl-sm primary"
+                                      onClick={() => {
+                                        setSelectedEmpForProfile(m);
+                                        setProfileModalInitialTab('personal');
+                                      }}
+                                    >
+                                      View Profile
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`btn-tbl-sm ${statusLabel === 'Deactivated' ? 'activate' : 'danger'}`}
+                                      onClick={() => handleQuickToggleStatus(m)}
+                                      title={statusLabel === 'Deactivated' ? 'Reactivate account' : 'Deactivate account'}
+                                    >
+                                      {statusLabel === 'Deactivated' ? 'Activate' : 'Deactivate'}
+                                    </button>
+                                    {(statusLabel === 'Pending Activation' || m.onboardingEmailStatus !== 'Activated') && (
+                                      <button
+                                        type="button"
+                                        className="btn-tbl-sm"
+                                        onClick={() => handleQuickResendActivation(m)}
+                                        disabled={resendingEmpId === (m.userId || m.id)}
+                                        title="Resend activation email via Brevo"
+                                      >
+                                        {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               );
             })()}
           </div>
@@ -2008,7 +1898,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
       ===================================================== */}
       {showAddEmpModal && (
         <div className="modal-overlay" onClick={() => setShowAddEmpModal(false)}>
-          <div className="admin-settings-card admin-add-emp-card" onClick={(e) => e.stopPropagation()}>
+          <div className="admin-settings-card admin-add-emp-card hrd-large-form-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
                 <h3>Add New Employee</h3>
@@ -2180,6 +2070,26 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                   </div>
                 )}
               </div>
+
+              <HrdCategoryFormFields
+                employeeCategory={newEmpCategory}
+                onCategoryChange={(cat) => {
+                  setNewEmpCategory(cat);
+                  if (cat === 'INTERN') {
+                    setNewEmpInternDetails((p) => ({ ...p, assignedDepartment: p.assignedDepartment || newEmpDept }));
+                  }
+                }}
+                personalDetails={newEmpPersonalDetails}
+                onPersonalChange={setNewEmpPersonalDetails}
+                internDetails={newEmpInternDetails}
+                onInternChange={setNewEmpInternDetails}
+                previousCompanies={newEmpPrevCompanies}
+                onPreviousCompaniesChange={setNewEmpPrevCompanies}
+                professionalReferences={newEmpReferences}
+                onReferencesChange={setNewEmpReferences}
+                departments={departments}
+                requireFields={false}
+              />
 
               <div className="modal-actions">
                 <button

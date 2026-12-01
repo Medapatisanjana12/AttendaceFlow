@@ -15,6 +15,8 @@ const brevoService = require('./brevoService');
 const oauthStateManager = require('./oauthStateManager');
 const supabaseStorageService = require('./supabaseStorageService');
 const supabaseClientManager = require('./supabaseClient');
+const attendanceService = require('./attendanceService');
+const hrdProfileService = require('./hrdProfileService');
 const {
   initExcel,
   findUserByEmail,
@@ -56,6 +58,9 @@ const {
   getDepartmentDocuments,
   getDepartmentDocumentById,
   deleteDepartmentDocument,
+  getEmployeeAttendanceForDate,
+  getAllAttendanceRecords,
+  getAttendanceVerifications,
 } = require('./excelservice');
 
 // Automatically load local .env if it exists
@@ -559,6 +564,35 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
+// GET /api/auth/me (Verify active JWT session & return fresh user record on page refresh)
+app.get('/api/auth/me', authenticateToken, async (req, res) => {
+  try {
+    const user = await findUserById(req.user.id);
+    if (!user) {
+      return res.status(401).json({ error: 'Account no longer exists.' });
+    }
+    if (user.accountStatus === 'Deactivated') {
+      return res.status(403).json({ error: 'Your account has been deactivated.' });
+    }
+
+    res.json({
+      id: user.id,
+      employeeCode: `EMP-${user.id}`,
+      name: user.name,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      department: user.department || 'IT',
+      position: user.position || '',
+      personalEmail: user.personalEmail || user.email,
+      accountStatus: user.accountStatus || 'Active',
+      mustChangePassword: Boolean(user.mustChangePassword),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to verify authentication session.' });
+  }
+});
+
 // GET /api/auth/verify-activation-token
 app.get('/api/auth/verify-activation-token', async (req, res) => {
   try {
@@ -813,6 +847,330 @@ app.get('/api/admin/attendance', async (req, res) => {
   }
 });
 
+// --- GPS + ROTATING QR ATTENDANCE & OFFICE LOCATION ROUTES ---
+
+// GET /api/admin/office-location (Admin only - returns captured coordinates & accuracy)
+app.get('/api/admin/office-location', requireAdmin, async (req, res) => {
+  try {
+    const activeOffice = await attendanceService.getActiveOffice();
+    res.json({
+      office: activeOffice,
+      thresholds: attendanceService.getThresholds(),
+    });
+  } catch (err) {
+    console.error('Error fetching active office location:', err);
+    res.status(500).json({ error: 'Failed to fetch office location settings' });
+  }
+});
+
+// POST /api/admin/office-location (Admin only - registers office via Browser Geolocation API)
+app.post('/api/admin/office-location', requireAdmin, async (req, res) => {
+  try {
+    const { officeName, latitude, longitude, accuracyMeters, allowedRadiusMeters } = req.body;
+    const saved = await attendanceService.registerOfficeLocation({
+      officeName,
+      latitude,
+      longitude,
+      accuracyMeters,
+      allowedRadiusMeters,
+      registeredBy: req.user.name || req.user.email || 'Admin',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id || '1',
+      action: 'OFFICE_LOCATION_REGISTERED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Registered active office "${saved.officeName}" via device GPS (accuracy: ${saved.registrationAccuracyMeters}m, allowed radius: ${saved.allowedRadiusMeters}m).`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('office_location_updated', saved);
+    res.status(201).json({
+      success: true,
+      message: `Office location "${saved.officeName}" saved securely with ${saved.allowedRadiusMeters}m radius.`,
+      office: saved,
+    });
+  } catch (err) {
+    console.error('Office registration error:', err);
+    res.status(400).json({ error: err.message || 'Failed to register office location' });
+  }
+});
+
+// PATCH /api/admin/office-location/radius (Admin only)
+app.patch('/api/admin/office-location/radius', requireAdmin, async (req, res) => {
+  try {
+    const { allowedRadiusMeters } = req.body;
+    const updated = await attendanceService.updateOfficeRadius(allowedRadiusMeters);
+    io.to('admins').emit('office_location_updated', updated);
+    res.json({
+      success: true,
+      message: `Permitted attendance radius updated to ${updated.allowedRadiusMeters}m.`,
+      office: updated,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to update radius' });
+  }
+});
+
+// GET /api/admin/attendance/permanent-qr (Admin only - returns the single Permanent Office QR code)
+app.get('/api/admin/attendance/permanent-qr', requireAdmin, async (req, res) => {
+  try {
+    const result = await attendanceService.getPermanentOfficeQr({
+      requestedBy: req.user.name || req.user.email || 'Admin',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to load Permanent Office QR code' });
+  }
+});
+
+// POST /api/admin/attendance/permanent-qr (Admin only - create or replace the single Permanent Office QR code)
+app.post('/api/admin/attendance/permanent-qr', requireAdmin, async (req, res) => {
+  try {
+    const { qrLabel } = req.body || {};
+    const qrCode = await attendanceService.createOrReplacePermanentOfficeQr({
+      createdBy: req.user.name || req.user.email || 'Admin',
+      qrLabel,
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id || '1',
+      documentId: qrCode.id,
+      action: 'PERMANENT_OFFICE_QR_SET',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Created/replaced Permanent Office QR "${qrCode.id}" (${qrCode.qrLabel}) for ${qrCode.officeName}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('office_location_updated', { qrUpdated: true });
+    res.status(201).json({
+      success: true,
+      message: `Permanent Office QR code "${qrCode.id}" is now active.`,
+      qrCode,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to create Permanent Office QR code' });
+  }
+});
+
+// POST /api/admin/attendance/permanent-qr/deactivate (Admin only - deactivates the active Office QR code)
+app.post('/api/admin/attendance/permanent-qr/deactivate', requireAdmin, async (req, res) => {
+  try {
+    const result = await attendanceService.deactivatePermanentOfficeQr();
+    await addDocumentAuditLog({
+      employeeId: req.user.id || '1',
+      action: 'PERMANENT_OFFICE_QR_DEACTIVATED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: 'Deactivated the active Permanent Office QR code.',
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('office_location_updated', { qrDeactivated: true });
+    res.json({
+      success: true,
+      message: 'Permanent Office QR code deactivated.',
+      ...result,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to deactivate Permanent Office QR code' });
+  }
+});
+
+// GET /api/admin/attendance/verifications (Admin only - audit log without raw employee coordinates)
+app.get('/api/admin/attendance/verifications', requireAdmin, async (req, res) => {
+  try {
+    const overview = await attendanceService.getAdminVerificationOverview();
+    res.json(overview);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load attendance verification history' });
+  }
+});
+
+// GET /api/admin/attendance/settings (Admin only - Office Timings & Grace Periods)
+app.get('/api/admin/attendance/settings', requireAdmin, async (req, res) => {
+  try {
+    const settings = await attendanceService.getAttendanceSettings();
+    res.json(settings);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load office timing settings' });
+  }
+});
+
+// PUT /api/admin/attendance/settings (Admin only - Update Office Start/End Time, Timezone & Grace Periods)
+app.put('/api/admin/attendance/settings', requireAdmin, async (req, res) => {
+  try {
+    const {
+      officeStartTime,
+      officeEndTime,
+      timezone,
+      lateGracePeriodMinutes,
+      earlyDepartureGracePeriodMinutes,
+    } = req.body;
+
+    const updated = await attendanceService.updateAttendanceSettings({
+      officeStartTime,
+      officeEndTime,
+      timezone,
+      lateGracePeriodMinutes,
+      earlyDepartureGracePeriodMinutes,
+      updatedBy: req.user.name || req.user.email || 'Admin',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id || '1',
+      action: 'ATTENDANCE_SETTINGS_UPDATED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Updated office schedule to ${updated.officeStartDisplay} – ${updated.officeEndDisplay} (${updated.timezone}), Late Grace: ${updated.lateGracePeriodMinutes}m, Early Grace: ${updated.earlyDepartureGracePeriodMinutes}m.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('attendance_updated', { settingsUpdated: true });
+    io.emit('attendance_settings_updated', updated);
+    res.json({
+      success: true,
+      message: `Office timings updated to ${updated.officeStartDisplay} – ${updated.officeEndDisplay} (${updated.timezone}).`,
+      settings: updated,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to update office timing settings' });
+  }
+});
+
+// GET /api/admin/attendance/dashboard (Admin only - KPIs, enriched daily records & filters)
+app.get('/api/admin/attendance/dashboard', requireAdmin, async (req, res) => {
+  try {
+    const dashboard = await attendanceService.getAdminAttendanceDashboard({
+      date: req.query.date,
+      employeeId: req.query.employeeId,
+      search: req.query.search,
+      department: req.query.department,
+      arrivalStatus: req.query.arrivalStatus,
+      departureStatus: req.query.departureStatus,
+      attendanceStatus: req.query.attendanceStatus,
+    });
+    res.json(dashboard);
+  } catch (err) {
+    console.error('Error building attendance dashboard:', err);
+    res.status(500).json({ error: 'Failed to load attendance dashboard' });
+  }
+});
+
+// PATCH /api/admin/attendance/records/:recordId (Admin timestamp correction + recalculation + audit log)
+app.patch('/api/admin/attendance/records/:recordId', requireAdmin, async (req, res) => {
+  try {
+    const { checkInAt, checkOutAt, correctionReason } = req.body;
+    const updated = await attendanceService.correctAttendanceTimestamp({
+      recordId: req.params.recordId,
+      checkInAt,
+      checkOutAt,
+      correctionReason,
+      correctedBy: req.user.name || req.user.email || 'Admin',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: updated.employeeId,
+      documentId: updated.id,
+      action: 'ATTENDANCE_TIMESTAMP_CORRECTED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Corrected attendance for ${updated.employeeName} (${updated.attendanceDate}) -> Arrival: ${updated.arrivalStatus || 'Pending'}, Departure: ${updated.departureStatus || 'Pending'}, Duration: ${updated.workingDurationLabel || '—'}. Reason: ${updated.correctionReason}`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('attendance_updated', { corrected: true, recordId: updated.id });
+    res.json({
+      success: true,
+      message: 'Attendance timestamp corrected and statuses recalculated.',
+      record: updated,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to correct attendance timestamp' });
+  }
+});
+
+// GET /api/attendance/policy (Employee-safe policy; omits raw office coordinates)
+app.get('/api/attendance/policy', authenticateToken, async (req, res) => {
+  try {
+    const policy = await attendanceService.getEmployeePolicy();
+    res.json(policy);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load attendance policy' });
+  }
+});
+
+// GET /api/employee/attendance/status (Authenticated Employee own status, timings & audit trail)
+app.get('/api/employee/attendance/status', authenticateToken, async (req, res) => {
+  try {
+    const empId = String(req.user.id);
+    const settings = await attendanceService.getAttendanceSettings();
+    const localNow = attendanceService.getLocalPartsInTimezone(new Date().toISOString(), settings.timezone || 'Asia/Kolkata');
+    const todayStr = localNow ? localNow.dateStr : new Date().toISOString().split('T')[0];
+
+    const [rawTodayRecord, verifications, policy, allRecords] = await Promise.all([
+      getEmployeeAttendanceForDate(empId, todayStr),
+      getAttendanceVerifications({ employeeId: empId, limit: 30 }),
+      attendanceService.getEmployeePolicy(),
+      getAllAttendanceRecords({ employeeId: empId }),
+    ]);
+
+    const todayRecord = rawTodayRecord
+      ? attendanceService.enrichAttendanceRecord(rawTodayRecord, settings, null, verifications)
+      : null;
+
+    const history = allRecords
+      .slice(0, 15)
+      .map((r) => attendanceService.enrichAttendanceRecord(r, settings, null, verifications));
+
+    res.json({
+      date: todayStr,
+      status: todayRecord?.status || 'Not Checked In',
+      todayRecord,
+      history,
+      verifications,
+      policy,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch employee attendance status' });
+  }
+});
+
+// POST /api/employee/attendance/verify (Combined Permanent Office QR + GPS with automatic Check-In / Check-Out)
+app.post('/api/employee/attendance/verify', authenticateToken, async (req, res) => {
+  try {
+    const { latitude, longitude, accuracyMeters, qrToken } = req.body;
+    const result = await attendanceService.verifyAndRecordAttendance({
+      user: req.user,
+      latitude,
+      longitude,
+      accuracyMeters,
+      qrToken,
+    });
+
+    io.to('admins').emit('attendance_updated', {
+      employeeId: req.user.id,
+      eventType: result.eventType,
+      verifiedAt: result.verification.verifiedAt,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const statusCode = err.statusCode || 400;
+    io.to('admins').emit('attendance_updated', {
+      employeeId: req.user?.id,
+      rejected: true,
+    });
+    res.status(statusCode).json({
+      success: false,
+      error: err.message || 'Attendance verification failed.',
+      verification: err.verification || null,
+    });
+  }
+});
+
 app.post('/api/admin/employees', async (req, res) => {
   try {
     const {
@@ -825,6 +1183,11 @@ app.post('/api/admin/employees', async (req, res) => {
       joiningDate,
       contactNumber,
       resume,
+      employeeCategory,
+      personalDetails,
+      internDetails,
+      previousCompanies,
+      professionalReferences,
     } = req.body;
 
     // 1. Validation of required employee details
@@ -862,6 +1225,22 @@ app.post('/api/admin/employees', async (req, res) => {
       return res.status(400).json({ error: `The system username @${cleanUsername} is already taken. Please specify a different username.` });
     }
 
+    // 2b. Validate HRD Category payload before creating employee user
+    if (employeeCategory || internDetails || previousCompanies || professionalReferences) {
+      try {
+        hrdProfileService.validateCategoryPayload({
+          employeeCategory: employeeCategory || 'EXPERIENCED',
+          personalDetails: personalDetails || {},
+          internDetails: internDetails || {},
+          previousCompanies: previousCompanies || [],
+          professionalReferences: professionalReferences || [],
+          requireFullCategoryFields: false,
+        });
+      } catch (catErr) {
+        return res.status(400).json({ error: catErr.message });
+      }
+    }
+
     // 3. Generate secure, single-use, expiring activation token & token hash
     const rawActivationToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
@@ -896,9 +1275,70 @@ app.post('/api/admin/employees', async (req, res) => {
       action: 'EMPLOYEE_CREATED',
       performedBy: 'Admin',
       performedRole: 'admin',
-      details: `Employee ${name} created in Pending Activation state. Activation link generated for personal email ${cleanPersonalEmail}.`,
+      details: `Employee ${name} (${String(employeeCategory || 'EXPERIENCED').toUpperCase()}) created in Pending Activation state. Activation link generated for personal email ${cleanPersonalEmail}.`,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
+
+    // 5a. Persist HRD Employee Category Profile (INTERN vs EXPERIENCED)
+    try {
+      await hrdProfileService.saveEmployeeCategoryProfile({
+        employeeId: createdUser.id,
+        employeeCategory: employeeCategory || 'EXPERIENCED',
+        personalDetails: personalDetails || {},
+        internDetails: internDetails || {},
+        previousCompanies: previousCompanies || [],
+        professionalReferences: professionalReferences || [],
+        performedBy: 'Admin',
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+        requireFullCategoryFields: false,
+      });
+    } catch (hrdErr) {
+      console.warn('[Onboarding] Non-fatal HRD category persistence notice:', hrdErr.message);
+    }
+
+    // 5b. Sync onboarding resume (if uploaded) into HRD employee-documents/EMP-<id>/resume/
+    if (resume && String(resume).startsWith('/uploads/')) {
+      try {
+        const resumeBasename = path.basename(String(resume));
+        const resumeDiskPath = path.join(uploadsDir, resumeBasename);
+        if (fs.existsSync(resumeDiskPath)) {
+          const resumeBuffer = fs.readFileSync(resumeDiskPath);
+          const ext = path.extname(resumeBasename).toLowerCase();
+          const mimeMap = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
+          const mimeType = mimeMap[ext] || 'application/octet-stream';
+          const originalName = resumeBasename.replace(/^\d+-/, '');
+          const uploadRes = await supabaseStorageService.uploadEmployeeDocument({
+            buffer: resumeBuffer,
+            originalName,
+            mimeType,
+            employeeId: createdUser.id,
+            category: 'Resume',
+            documentType: 'Resume / CV',
+            visibility: 'Shared_With_Employee',
+            description: 'Uploaded during employee onboarding',
+            uploadedBy: 'Admin',
+          });
+          await addEmployeeDocument({
+            employeeId: createdUser.id,
+            documentName: originalName,
+            originalFileName: originalName,
+            category: 'Resume',
+            documentType: 'Resume / CV',
+            description: 'Uploaded during employee onboarding',
+            fileType: mimeType,
+            fileSize: resumeBuffer.length,
+            googleDriveFileId: uploadRes.storagePath || `supa_${Date.now()}`,
+            googleDriveFolderId: 'employee-documents',
+            cloudStoragePath: uploadRes.storageObjectKey || `employee-documents/${uploadRes.storagePath}`,
+            uploadedBy: 'Admin',
+            visibility: 'Shared_With_Employee',
+            accessPermissions: 'view_download',
+          });
+        }
+      } catch (resumeSyncErr) {
+        console.warn('[Onboarding] Resume sync to HRD employee-documents skipped:', resumeSyncErr.message);
+      }
+    }
 
     // 6. Record Initial Email Log entry
     await addEmailLog({
@@ -1383,7 +1823,7 @@ app.get('/api/tasks', async (req, res) => {
 
 app.post('/api/tasks', async (req, res) => {
   try {
-    const { assignedTo, title, description, deadline, adminAttachment } = req.body;
+    const { assignedTo, title, description, deadline, adminAttachment, department } = req.body;
     if (!assignedTo || !title) {
       return res.status(400).json({ error: 'Assigned user and title are required' });
     }
@@ -1394,6 +1834,7 @@ app.post('/api/tasks', async (req, res) => {
       description,
       deadline,
       adminAttachment: adminAttachment || '',
+      department: department && department !== 'All' ? department : '',
     });
 
     // Look up user to broadcast to their rooms
@@ -1416,6 +1857,92 @@ app.post('/api/tasks', async (req, res) => {
 // ===================================================================
 // ATTACHMENT MANAGEMENT ENDPOINTS (GOOGLE DRIVE & EXCEL WORKBOOK)
 // ===================================================================
+
+// Resolves the canonical Department row for any task (or explicit code/name)
+async function resolveDepartmentForTask(task, explicitDept = '') {
+  const allDepts = await getAllDepartments({ includeArchived: true });
+  let targetDeptStr = String(explicitDept || task?.department || '').trim();
+
+  let assigneeUser = null;
+  if (task) {
+    const lookupKey = task.assignedToEmail || task.assignedTo;
+    if (lookupKey) {
+      assigneeUser = await findUserByNameOrEmail(lookupKey);
+    }
+    if (!targetDeptStr && assigneeUser?.department) {
+      targetDeptStr = assigneeUser.department;
+    }
+  }
+  if (!targetDeptStr) targetDeptStr = 'IT';
+
+  const lower = targetDeptStr.toLowerCase();
+  const matched =
+    allDepts.find((d) => d.code.toLowerCase() === lower || d.name.toLowerCase() === lower || d.id.toLowerCase() === lower) ||
+    allDepts.find((d) => d.code.toUpperCase() === 'IT') ||
+    allDepts[0] ||
+    { id: `dept-${lower}`, code: targetDeptStr, name: targetDeptStr };
+
+  return { dept: matched, assigneeUser };
+}
+
+// Mirrors a task attachment cleanly under department-documents/<DEPT_CODE>/task-documents/
+async function syncTaskAttachmentToDepartment({
+  buffer,
+  originalName,
+  mimeType,
+  task,
+  explicitDept = '',
+  uploadedBy = 'Admin',
+  uploadedRole = 'admin',
+  description = '',
+}) {
+  if (!task || !buffer) return null;
+  try {
+    const { dept, assigneeUser } = await resolveDepartmentForTask(task, explicitDept);
+    const deptUpload = await supabaseStorageService.uploadDepartmentDocument({
+      buffer,
+      originalName,
+      mimeType,
+      departmentId: dept.id,
+      departmentCode: dept.code,
+      departmentName: dept.name,
+      category: 'Task Document',
+      documentScope: 'task-documents',
+      taskId: task.id,
+      taskTitle: task.title || '',
+      employeeId: assigneeUser?.id ? String(assigneeUser.id) : '',
+      uploadedRole,
+      description: description || `Task deliverable / attachment for "${task.title || task.id}"`,
+      uploadedBy,
+    });
+
+    const deptDocRecord = await addDepartmentDocument({
+      departmentId: dept.id,
+      departmentCode: dept.code,
+      departmentName: dept.name,
+      documentName: originalName,
+      originalFileName: originalName,
+      category: 'Task Document',
+      documentScope: 'task-documents',
+      taskId: task.id,
+      taskTitle: task.title || '',
+      employeeId: assigneeUser?.id ? String(assigneeUser.id) : '',
+      uploadedRole,
+      bucketName: deptUpload.bucket || 'department-documents',
+      storagePath: deptUpload.storagePath,
+      fileType: mimeType,
+      fileSize: buffer.length,
+      description: description || `Task attachment (${uploadedRole === 'admin' ? 'Admin Brief' : 'Employee Submission'})`,
+      uploadedBy,
+    });
+
+    io.to('admins').emit('departments_updated');
+    return deptDocRecord;
+  } catch (err) {
+    console.warn('[DepartmentTaskSync] Non-fatal warning syncing task attachment:', err.message);
+    return null;
+  }
+}
 
 app.post('/api/attachments/upload', (req, res) => {
   uploadAttachment.single('file')(req, res, async (err) => {
@@ -1530,6 +2057,18 @@ app.post('/api/attachments/upload', (req, res) => {
         return res.status(500).json({ error: 'Failed to record attachment metadata in Excel workbook' });
       }
 
+      // 5b. Organize task attachment cleanly under respective department (`department-documents/<DEPT>/task-documents/`)
+      const deptDocSync = await syncTaskAttachmentToDepartment({
+        buffer: req.file.buffer,
+        originalName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        task,
+        explicitDept: req.body.department || '',
+        uploadedBy: uploadedBy || (role === 'admin' ? 'Administrator' : 'Team Member'),
+        uploadedRole: role,
+        description: description || '',
+      });
+
       // 6. Emit Real-Time Socket.io Updates
       io.to('admins').emit('attachment_uploaded', record);
       io.to('admins').emit('user_modules_updated');
@@ -1540,7 +2079,7 @@ app.post('/api/attachments/upload', (req, res) => {
         io.to(task.assignedToEmail.trim().toLowerCase()).emit('attachment_uploaded', record);
       }
 
-      res.status(201).json(record);
+      res.status(201).json({ ...record, departmentDocument: deptDocSync });
     } catch (err) {
       console.error('Attachment upload handler error:', err);
       res.status(500).json({ error: 'Server error processing file attachment: ' + err.message });
@@ -1613,6 +2152,19 @@ app.post('/api/attachments/upload-multiple', (req, res) => {
           });
 
           uploadedRecords.push(record);
+
+          if (task) {
+            await syncTaskAttachmentToDepartment({
+              buffer: file.buffer,
+              originalName: file.originalname,
+              mimeType: file.mimetype,
+              task,
+              explicitDept: req.body.department || '',
+              uploadedBy: uploadedBy || (role === 'admin' ? 'Administrator' : 'Team Member'),
+              uploadedRole: role,
+              description: description || '',
+            });
+          }
 
           io.to('admins').emit('attachment_uploaded', record);
           if (task && task.assignedTo) {
@@ -2094,6 +2646,7 @@ app.get('/api/departments/:id', requireAdmin, async (req, res) => {
       getAllUsers(),
       getDepartmentDocuments(dept.id, {
         category: req.query.category,
+        scope: req.query.scope,
         search: req.query.search,
         sort: req.query.sort || 'newest',
       }),
@@ -2233,6 +2786,7 @@ app.get('/api/departments/:id/documents', requireAdmin, async (req, res) => {
     }
     const docs = await getDepartmentDocuments(dept.id, {
       category: req.query.category,
+      scope: req.query.scope,
       search: req.query.search,
       sort: req.query.sort || 'newest',
     });
@@ -2254,26 +2808,54 @@ app.post('/api/departments/:id/documents', requireAdmin, uploadAttachment.single
       return res.status(404).json({ error: 'Department not found.' });
     }
 
-    const { category, documentName, description } = req.body;
+    const { category, documentName, description, documentScope, taskId, taskTitle } = req.body;
     const chosenCategory = category || 'Department Policy';
+    const resolvedScope =
+      documentScope === 'task-documents' ||
+      Boolean(taskId) ||
+      String(chosenCategory).toLowerCase().includes('task')
+        ? 'task-documents'
+        : 'department-files';
+
+    let linkedEmployeeId = '';
+    if (taskId) {
+      const allTasks = await getAllTasks();
+      const matchedTask = allTasks.find((t) => String(t.id) === String(taskId));
+      if (matchedTask) {
+        const assignee = await findUserByNameOrEmail(matchedTask.assignedToEmail || matchedTask.assignedTo);
+        if (assignee?.id) linkedEmployeeId = String(assignee.id);
+      }
+    }
 
     const uploadRes = await supabaseStorageService.uploadDepartmentDocument({
       buffer: req.file.buffer,
       originalName: req.file.originalname,
       mimeType: req.file.mimetype,
       departmentId: dept.id,
+      departmentCode: dept.code,
       departmentName: dept.name,
       category: chosenCategory,
+      documentScope: resolvedScope,
+      taskId: taskId || '',
+      taskTitle: taskTitle || '',
+      employeeId: linkedEmployeeId,
+      uploadedRole: 'admin',
       description: description || '',
       uploadedBy: req.user.name || 'Admin',
     });
 
     const docRecord = await addDepartmentDocument({
       departmentId: dept.id,
+      departmentCode: dept.code,
       departmentName: dept.name,
       documentName: (documentName || req.file.originalname).trim(),
       originalFileName: req.file.originalname,
       category: chosenCategory,
+      documentScope: uploadRes.documentScope || resolvedScope,
+      taskId: taskId || '',
+      taskTitle: taskTitle || '',
+      employeeId: linkedEmployeeId,
+      uploadedRole: 'admin',
       bucketName: uploadRes.bucket || 'department-documents',
       storagePath: uploadRes.storagePath,
       fileType: req.file.mimetype,
@@ -2336,12 +2918,36 @@ app.get('/api/departments/documents/file/:docId', async (req, res) => {
     const { docId } = req.params;
     const { token, expires, download } = req.query;
 
+    const doc = await getDepartmentDocumentById(docId);
+    if (!doc) {
+      return res.status(404).json({ error: 'Department document not found.' });
+    }
+
     let authorized = false;
     const bearer = extractBearerToken(req);
     if (bearer) {
       try {
         const decoded = jwt.verify(bearer, JWT_SECRET);
-        if (decoded.role === 'admin') authorized = true;
+        if (decoded.role === 'admin') {
+          authorized = true;
+        } else if (doc.documentScope === 'task-documents') {
+          // Employees may only download/preview task documents linked to their own tasks
+          if (doc.employeeId && String(doc.employeeId) === String(decoded.id)) {
+            authorized = true;
+          } else if (doc.taskId) {
+            const allTasks = await getAllTasks();
+            const task = allTasks.find((t) => String(t.id) === String(doc.taskId));
+            const uEmail = String(decoded.email || '').toLowerCase();
+            const uName = String(decoded.name || '').toLowerCase();
+            if (
+              task &&
+              ((uEmail && (task.assignedToEmail || '').toLowerCase() === uEmail) ||
+                (uName && (task.assignedTo || '').toLowerCase() === uName))
+            ) {
+              authorized = true;
+            }
+          }
+        }
       } catch (_) {}
     }
     if (!authorized && token && expires && verifyDeptFileSignedToken(docId, token, expires)) {
@@ -2349,12 +2955,7 @@ app.get('/api/departments/documents/file/:docId', async (req, res) => {
     }
 
     if (!authorized) {
-      return res.status(403).json({ error: 'Access denied: Admin authorization or valid signed token is required.' });
-    }
-
-    const doc = await getDepartmentDocumentById(docId);
-    if (!doc) {
-      return res.status(404).json({ error: 'Department document not found.' });
+      return res.status(403).json({ error: 'Access denied: Admin authorization or assigned task ownership is required.' });
     }
 
     const { stream, fileName, fileType, fileSize } = await supabaseStorageService.getDocumentStream(
@@ -2409,6 +3010,306 @@ app.delete('/api/departments/documents/:docId', requireAdmin, async (req, res) =
     res.json({ success: true, message: 'Department document deleted successfully.' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete department document' });
+  }
+});
+
+// Helper to authorize employee access to a task document
+async function isEmployeeAuthorizedForTaskDoc(user, doc) {
+  if (!user || !doc) return false;
+  if (user.role === 'admin') return true;
+  if (doc.documentScope !== 'task-documents') return false;
+  if (doc.employeeId && String(doc.employeeId) === String(user.id)) return true;
+  if (doc.taskId) {
+    const allTasks = await getAllTasks();
+    const task = allTasks.find((t) => String(t.id) === String(doc.taskId));
+    const uEmail = String(user.email || '').toLowerCase();
+    const uName = String(user.name || '').toLowerCase();
+    const uUsername = String(user.username || '').toLowerCase();
+    if (
+      task &&
+      ((uEmail && (task.assignedToEmail || '').toLowerCase() === uEmail) ||
+        (uName && (task.assignedTo || '').toLowerCase() === uName) ||
+        (uUsername && (task.assignedTo || '').toLowerCase() === uUsername))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// GET /api/employee/department-task-documents (Authenticated employee: own task documents only)
+app.get('/api/employee/department-task-documents', authenticateToken, async (req, res) => {
+  try {
+    const [allDocs, allTasks] = await Promise.all([
+      getDepartmentDocuments(null, { scope: 'task-documents' }),
+      getAllTasks(),
+    ]);
+
+    const uId = String(req.user.id || '');
+    const uEmail = String(req.user.email || '').toLowerCase();
+    const uName = String(req.user.name || '').toLowerCase();
+    const uUsername = String(req.user.username || '').toLowerCase();
+
+    const myTaskIds = new Set(
+      allTasks
+        .filter((t) => {
+          const assigned = String(t.assignedTo || '').toLowerCase();
+          const assignedEmail = String(t.assignedToEmail || '').toLowerCase();
+          return (
+            (uEmail && (assigned === uEmail || assignedEmail === uEmail)) ||
+            (uName && assigned === uName) ||
+            (uUsername && assigned === uUsername)
+          );
+        })
+        .map((t) => String(t.id))
+    );
+
+    const authorizedDocs = allDocs.filter(
+      (doc) => (doc.employeeId && String(doc.employeeId) === uId) || (doc.taskId && myTaskIds.has(String(doc.taskId)))
+    );
+    res.json(authorizedDocs);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load assigned task documents' });
+  }
+});
+
+// GET /api/employee/department-task-documents/:docId/signed-url (Authorized owner or Admin)
+app.get('/api/employee/department-task-documents/:docId/signed-url', authenticateToken, async (req, res) => {
+  try {
+    const doc = await getDepartmentDocumentById(req.params.docId);
+    if (!doc) return res.status(404).json({ error: 'Document not found.' });
+
+    const allowed = await isEmployeeAuthorizedForTaskDoc(req.user, doc);
+    if (!allowed) {
+      return res.status(403).json({ error: 'Access denied: You are not authorized to access this document.' });
+    }
+
+    const signedUrl = await supabaseStorageService.createSignedUrl(
+      doc.bucketName || 'department-documents',
+      doc.storagePath,
+      900
+    );
+    if (signedUrl) {
+      return res.json({ signedUrl, expiresIn: 900, provider: 'supabase' });
+    }
+
+    const { sig, expires } = generateDeptFileSignedToken(doc.id, 900);
+    const host = `${req.protocol}://${req.get('host')}`;
+    res.json({
+      signedUrl: `${host}/api/departments/documents/file/${doc.id}?token=${sig}&expires=${expires}`,
+      expiresIn: 900,
+      provider: 'proxy',
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to generate signed URL' });
+  }
+});
+
+// POST /api/admin/departments/migrate-task-documents (Safe non-destructive sync of legacy task attachments into department-documents)
+app.post('/api/admin/departments/migrate-task-documents', requireAdmin, async (req, res) => {
+  try {
+    const [allAttachments, allTasks, existingDeptDocs] = await Promise.all([
+      getAllAttachments(),
+      getAllTasks(),
+      getDepartmentDocuments(null, { scope: 'task-documents' }),
+    ]);
+
+    const taskMap = new Map(allTasks.map((t) => [String(t.id), t]));
+    const existingKeys = new Set(
+      existingDeptDocs.map((d) => `${String(d.taskId || '')}::${String(d.originalFileName || d.documentName || '').toLowerCase()}`)
+    );
+
+    let migratedCount = 0;
+    let skippedCount = 0;
+    const associations = [];
+
+    for (const att of allAttachments) {
+      const task = taskMap.get(String(att.taskId || ''));
+      if (!task) {
+        skippedCount++;
+        continue;
+      }
+      const dedupKey = `${String(task.id)}::${String(att.originalFileName || att.fileName || '').toLowerCase()}`;
+      if (existingKeys.has(dedupKey)) {
+        skippedCount++;
+        continue;
+      }
+
+      try {
+        const storagePath = att.storagePath || att.cloudStoragePath || att.fileName;
+        const streamObj = await supabaseStorageService.getDocumentStream(
+          att.bucketName || 'communication-attachments',
+          storagePath,
+          att.originalFileName || att.fileName,
+          att.fileType
+        );
+        const chunks = [];
+        for await (const chunk of streamObj.stream) {
+          chunks.push(chunk);
+        }
+        const buffer = Buffer.concat(chunks);
+
+        const synced = await syncTaskAttachmentToDepartment({
+          buffer,
+          originalName: att.originalFileName || att.fileName,
+          mimeType: att.fileType || streamObj.fileType || 'application/octet-stream',
+          task,
+          uploadedBy: att.uploadedBy || 'System',
+          uploadedRole: att.uploadedRole || 'admin',
+          description: att.description || `Migrated from communication attachment ${att.attachmentId}`,
+        });
+
+        if (synced) {
+          existingKeys.add(dedupKey);
+          migratedCount++;
+          associations.push({
+            attachmentId: att.attachmentId,
+            departmentDocId: synced.id,
+            departmentCode: synced.departmentCode || synced.departmentName,
+            taskId: synced.taskId,
+            storagePath: synced.storagePath,
+          });
+        }
+      } catch (attErr) {
+        console.warn(`[Migration] Skipped attachment ${att.attachmentId}:`, attErr.message);
+        skippedCount++;
+      }
+    }
+
+    res.json({
+      success: true,
+      migratedCount,
+      skippedCount,
+      associations,
+    });
+  } catch (err) {
+    console.error('Task document migration error:', err);
+    res.status(500).json({ error: 'Failed to migrate task documents: ' + err.message });
+  }
+});
+
+// GET /api/admin/employees/:id/profile-summary (Admin-only details for View Profile modal: Tasks, Attendance, Docs)
+app.get('/api/admin/employees/:id/profile-summary', requireAdmin, async (req, res) => {
+  try {
+    const emp = await findUserById(req.params.id);
+    if (!emp) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+
+    const empId = String(emp.id);
+    const empNameLower = String(emp.name || '').trim().toLowerCase();
+    const empEmailLower = String(emp.email || '').trim().toLowerCase();
+    const empUsernameLower = String(emp.username || '').trim().toLowerCase();
+
+    const [allTasks, allAttachments, allRecords, verifications, settings, categoryProfile] = await Promise.all([
+      getAllTasks(),
+      getAllAttachments(),
+      getAllAttendanceRecords(),
+      getAttendanceVerifications({ employeeId: empId, limit: 100 }),
+      attendanceService.getAttendanceSettings(),
+      hrdProfileService.getEmployeeCategoryProfile(empId),
+    ]);
+
+    const employeeTasks = allTasks
+      .filter((t) => {
+        const assigned = String(t.assignedTo || '').trim().toLowerCase();
+        const assignedEmail = String(t.assignedToEmail || '').trim().toLowerCase();
+        return (
+          (empNameLower && assigned === empNameLower) ||
+          (empEmailLower && (assigned === empEmailLower || assignedEmail === empEmailLower)) ||
+          (empUsernameLower && assigned === empUsernameLower)
+        );
+      })
+      .map((t) => {
+        const taskAtts = allAttachments.filter((a) => String(a.taskId).trim() === String(t.id).trim());
+        return {
+          ...t,
+          attachments: taskAtts,
+        };
+      });
+
+    const employeeAttendance = allRecords
+      .filter((r) => String(r.employeeId) === empId)
+      .map((r) => attendanceService.enrichAttendanceRecord(r, settings, null, verifications));
+
+    res.json({
+      employeeId: empId,
+      employeeCode: `EMP-${empId}`,
+      employeeCategory: categoryProfile?.employeeCategory || 'EXPERIENCED',
+      categoryProfile,
+      tasks: employeeTasks,
+      attendanceRecords: employeeAttendance,
+      verifications,
+    });
+  } catch (err) {
+    console.error('Error fetching employee profile summary:', err);
+    res.status(500).json({ error: 'Failed to fetch employee profile summary' });
+  }
+});
+
+// --- HRD EMPLOYEE CATEGORIES (INTERN / EXPERIENCED) ROUTES (ADMIN/HR ONLY) ---
+
+// GET /api/hrd/employees (Admin only - categorized employee list)
+app.get('/api/hrd/employees', requireAdmin, async (req, res) => {
+  try {
+    const list = await hrdProfileService.getHrdCategorizedEmployees({
+      category: req.query.category || 'All',
+    });
+    res.json(list);
+  } catch (err) {
+    console.error('Error fetching HRD categorized employees:', err);
+    res.status(500).json({ error: 'Failed to load HRD employee categories' });
+  }
+});
+
+// GET /api/hrd/employees/:id/category-profile (Admin only - confidential parent & reference details)
+app.get('/api/hrd/employees/:id/category-profile', requireAdmin, async (req, res) => {
+  try {
+    const profile = await hrdProfileService.getEmployeeCategoryProfile(req.params.id);
+    if (!profile) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    res.json(profile);
+  } catch (err) {
+    console.error('Error fetching HRD category profile:', err);
+    res.status(500).json({ error: 'Failed to load HRD employee category profile' });
+  }
+});
+
+// PUT /api/hrd/employees/:id/category-profile (Admin only - save Intern/Experienced details with validation & audit log)
+app.put('/api/hrd/employees/:id/category-profile', requireAdmin, async (req, res) => {
+  try {
+    const {
+      employeeCategory,
+      personalDetails,
+      internDetails,
+      previousCompanies,
+      professionalReferences,
+      requireFullCategoryFields,
+    } = req.body;
+
+    const updated = await hrdProfileService.saveEmployeeCategoryProfile({
+      employeeId: req.params.id,
+      employeeCategory,
+      personalDetails: personalDetails || {},
+      internDetails: internDetails || {},
+      previousCompanies: previousCompanies || [],
+      professionalReferences: professionalReferences || [],
+      performedBy: req.user.name || req.user.email || 'HR Admin',
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+      requireFullCategoryFields: requireFullCategoryFields !== false,
+    });
+
+    io.to('admins').emit('user_modules_updated');
+    io.to('admins').emit('departments_updated');
+
+    res.json({
+      success: true,
+      message: `Saved ${updated.employeeCategory === 'INTERN' ? 'Intern' : 'Experienced'} employee HRD profile for ${updated.name}.`,
+      profile: updated,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to save HRD category profile' });
   }
 });
 
@@ -3459,16 +4360,40 @@ app.post('/api/google-drive/configure', async (req, res) => {
   }
 });
 
+// Protect all API routes from falling through to the frontend SPA index.html
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+});
+
+// Serve built React SPA assets + HTML5 History API fallback
 const frontendDist = path.join(__dirname, '../frontend/vite-project/dist');
+const frontendIndex = path.join(frontendDist, 'index.html');
+
 if (fs.existsSync(frontendDist)) {
-  app.use(express.static(frontendDist));
-  app.use((req, res, next) => {
-    if (req.method === 'GET' && !req.path.startsWith('/api')) {
-      return res.sendFile(path.join(frontendDist, 'index.html'));
-    }
-    next();
-  });
+  app.use(express.static(frontendDist, { index: 'index.html' }));
 }
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET') return next();
+  if (
+    req.path.startsWith('/api') ||
+    req.path.startsWith('/uploads') ||
+    req.path.startsWith('/socket.io') ||
+    req.path.startsWith('/assets/')
+  ) {
+    return res.status(404).json({ error: 'Resource not found' });
+  }
+
+  // Missing static file extensions (.js, .css, .png, etc.) should return 404, not index.html
+  if (/\.[a-zA-Z0-9]{1,8}$/.test(req.path) && !req.path.endsWith('.html')) {
+    return res.status(404).send('Asset not found');
+  }
+
+  if (fs.existsSync(frontendIndex)) {
+    return res.sendFile(frontendIndex);
+  }
+  return res.status(503).send('Frontend build not found. Run "npm run build" first.');
+});
 
 const PORT = process.env.PORT || 5000;
 initExcel().then(async () => {

@@ -2,9 +2,15 @@ import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import { formatFileSize, formatDate, getFileTypeBadge } from './AttachmentManager';
+import HrdCategoryFormFields, {
+  createEmptyInternDetails,
+  createEmptyCompany,
+  createDefaultReferences,
+} from './HrdCategoryFormFields';
 
 const DEPT_DOC_CATEGORIES = [
   'All',
+  'Task Document',
   'Department Policy',
   'SOP',
   'Training Material',
@@ -69,6 +75,7 @@ export default function DepartmentsView({
   // Department Documents filters
   const [docSearch, setDocSearch] = useState('');
   const [docCategory, setDocCategory] = useState('All');
+  const [docScope, setDocScope] = useState('All'); // 'All' | 'department-files' | 'task-documents'
   const [docSort, setDocSort] = useState('newest');
 
   // Add / Edit Department Modal
@@ -127,6 +134,19 @@ export default function DepartmentsView({
   const [hrdReplacingDoc, setHrdReplacingDoc] = useState(null);
   const [hrdReplacing, setHrdReplacing] = useState(false);
 
+  // HRD Employee Category State (Intern Employees vs Experienced Employees)
+  const [hrdCatEmployees, setHrdCatEmployees] = useState([]);
+  const [loadingHrdCats, setLoadingHrdCats] = useState(false);
+  const [hrdCatSearch, setHrdCatSearch] = useState('');
+  const [editingHrdCatEmp, setEditingHrdCatEmp] = useState(null);
+  const [hrdCatFormCategory, setHrdCatFormCategory] = useState('INTERN');
+  const [hrdCatPersonal, setHrdCatPersonal] = useState({ dateOfBirth: '', gender: '', residentialAddress: '' });
+  const [hrdCatIntern, setHrdCatIntern] = useState(createEmptyInternDetails('IT'));
+  const [hrdCatPrevCompanies, setHrdCatPrevCompanies] = useState([createEmptyCompany()]);
+  const [hrdCatRefs, setHrdCatRefs] = useState(createDefaultReferences());
+  const [hrdCatMsg, setHrdCatMsg] = useState({ type: '', text: '' });
+  const [savingHrdCat, setSavingHrdCat] = useState(false);
+
   useEffect(() => {
     if (openAddModalTrigger > 0) {
       openCreateModal();
@@ -140,6 +160,7 @@ export default function DepartmentsView({
       const res = await axios.get(`${API_BASE_URL}/departments/${id}`, {
         params: {
           category: opts.category !== undefined ? opts.category : docCategory,
+          scope: opts.scope !== undefined ? opts.scope : docScope,
           search: opts.search !== undefined ? opts.search : docSearch,
           sort: opts.sort !== undefined ? opts.sort : docSort,
         },
@@ -165,6 +186,80 @@ export default function DepartmentsView({
     }
   };
 
+  const fetchHrdCategorizedEmployees = async () => {
+    try {
+      setLoadingHrdCats(true);
+      const res = await axios.get(`${API_BASE_URL}/hrd/employees`);
+      setHrdCatEmployees(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Failed to load HRD categorized employees:', err);
+    } finally {
+      setLoadingHrdCats(false);
+    }
+  };
+
+  const openEditHrdCategoryModal = async (emp) => {
+    const empId = emp.userId || emp.id;
+    setEditingHrdCatEmp(emp);
+    setHrdCatMsg({ type: '', text: '' });
+    try {
+      const res = await axios.get(`${API_BASE_URL}/hrd/employees/${empId}/category-profile`);
+      const p = res.data;
+      setHrdCatFormCategory(p.employeeCategory || 'EXPERIENCED');
+      setHrdCatPersonal(p.personalDetails || { dateOfBirth: '', gender: '', residentialAddress: '' });
+      setHrdCatIntern(p.internDetails || createEmptyInternDetails(p.department || 'IT'));
+      setHrdCatPrevCompanies(
+        Array.isArray(p.previousCompanies) && p.previousCompanies.length > 0
+          ? p.previousCompanies
+          : [createEmptyCompany()]
+      );
+      if (Array.isArray(p.professionalReferences) && p.professionalReferences.length > 0) {
+        const padded = [...p.professionalReferences];
+        while (padded.length < 2) {
+          padded.push(createDefaultReferences()[padded.length]);
+        }
+        setHrdCatRefs(padded.slice(0, 2));
+      } else {
+        setHrdCatRefs(createDefaultReferences());
+      }
+    } catch (err) {
+      setHrdCatFormCategory(emp.employeeCategory || 'EXPERIENCED');
+      setHrdCatPersonal({ dateOfBirth: '', gender: '', residentialAddress: '' });
+      setHrdCatIntern(createEmptyInternDetails(emp.department || 'IT'));
+      setHrdCatPrevCompanies([createEmptyCompany()]);
+      setHrdCatRefs(createDefaultReferences());
+    }
+  };
+
+  const handleSaveHrdCategoryProfile = async (e) => {
+    e.preventDefault();
+    if (!editingHrdCatEmp) return;
+    const empId = editingHrdCatEmp.userId || editingHrdCatEmp.id;
+    try {
+      setSavingHrdCat(true);
+      setHrdCatMsg({ type: '', text: '' });
+      const res = await axios.put(`${API_BASE_URL}/hrd/employees/${empId}/category-profile`, {
+        employeeCategory: hrdCatFormCategory,
+        personalDetails: hrdCatPersonal,
+        internDetails: hrdCatIntern,
+        previousCompanies: hrdCatPrevCompanies,
+        professionalReferences: hrdCatRefs,
+        requireFullCategoryFields: true,
+      });
+      setHrdCatMsg({ type: 'success', text: res.data?.message || 'HRD category profile saved successfully.' });
+      await fetchHrdCategorizedEmployees();
+      if (onRefreshDepartments) onRefreshDepartments();
+      setTimeout(() => {
+        setEditingHrdCatEmp(null);
+        setHrdCatMsg({ type: '', text: '' });
+      }, 900);
+    } catch (err) {
+      setHrdCatMsg({ type: 'error', text: err.response?.data?.error || 'Failed to save HRD category profile.' });
+    } finally {
+      setSavingHrdCat(false);
+    }
+  };
+
   const fetchSingleHrdEmployeeDocs = async (emp) => {
     if (!emp) return;
     const empId = emp.userId || emp.id;
@@ -187,11 +282,14 @@ export default function DepartmentsView({
     if (selectedDeptId) {
       fetchDepartmentDetail(selectedDeptId);
     }
-  }, [selectedDeptId, docCategory, docSearch, docSort]);
+  }, [selectedDeptId, docCategory, docScope, docSearch, docSort]);
 
   useEffect(() => {
     if (deptDetail?.isHRD && detailTab === 'hrd-docs') {
       fetchHrdOverview();
+    }
+    if (deptDetail?.isHRD && (detailTab === 'hrd-interns' || detailTab === 'hrd-experienced')) {
+      fetchHrdCategorizedEmployees();
     }
   }, [deptDetail?.isHRD, detailTab]);
 
@@ -694,17 +792,41 @@ export default function DepartmentsView({
               Department Employees ({deptDetail.employees?.length || 0})
             </button>
             {deptDetail.isHRD && (
-              <button
-                type="button"
-                className={`dept-tab-btn hrd-tab ${detailTab === 'hrd-docs' ? 'active' : ''}`}
-                onClick={() => {
-                  setDetailTab('hrd-docs');
-                  setSelectedHrdEmp(null);
-                  fetchHrdOverview();
-                }}
-              >
-                Employee Documents (HRD)
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`dept-tab-btn hrd-tab ${detailTab === 'hrd-docs' ? 'active' : ''}`}
+                  onClick={() => {
+                    setDetailTab('hrd-docs');
+                    setSelectedHrdEmp(null);
+                    fetchHrdOverview();
+                  }}
+                >
+                  Employee Documents (HRD)
+                </button>
+                <button
+                  type="button"
+                  className={`dept-tab-btn hrd-tab ${detailTab === 'hrd-interns' ? 'active' : ''}`}
+                  onClick={() => {
+                    setDetailTab('hrd-interns');
+                    setSelectedHrdEmp(null);
+                    fetchHrdCategorizedEmployees();
+                  }}
+                >
+                  Intern Employees
+                </button>
+                <button
+                  type="button"
+                  className={`dept-tab-btn hrd-tab ${detailTab === 'hrd-experienced' ? 'active' : ''}`}
+                  onClick={() => {
+                    setDetailTab('hrd-experienced');
+                    setSelectedHrdEmp(null);
+                    fetchHrdCategorizedEmployees();
+                  }}
+                >
+                  Experienced Employees
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -783,15 +905,42 @@ export default function DepartmentsView({
           </div>
         )}
 
-        {/* DETAIL TAB 2: DEPARTMENT DOCUMENTS */}
+        {/* DETAIL TAB 2: DEPARTMENT & TASK DOCUMENTS */}
         {detailTab === 'documents' && (
           <div className="card">
+            <div className="dept-scope-header">
+              <div>
+                <h4 style={{ margin: '0 0 4px 0', fontSize: '15px', color: '#0F172A' }}>
+                  {deptDetail.name} Document Storage (`department-documents/{deptDetail.code}/`)
+                </h4>
+                <p style={{ margin: 0, fontSize: '12.5px', color: '#64748B' }}>
+                  Separates internal department files (`department-files/`) from task deliverables and briefs (`task-documents/`). Employee personal IDs remain isolated in HRD.
+                </p>
+              </div>
+              <div className="filter-pills">
+                {[
+                  { key: 'All', label: 'All Department Docs' },
+                  { key: 'department-files', label: 'Department Files' },
+                  { key: 'task-documents', label: 'Task Documents' },
+                ].map((sc) => (
+                  <button
+                    key={sc.key}
+                    type="button"
+                    className={docScope === sc.key ? 'pill active' : 'pill'}
+                    onClick={() => setDocScope(sc.key)}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="dept-docs-toolbar">
               <div className="dept-docs-filters">
                 <input
                   type="text"
                   className="formal-search-input"
-                  placeholder="Search department documents..."
+                  placeholder="Search department or task documents..."
                   value={docSearch}
                   onChange={(e) => setDocSearch(e.target.value)}
                 />
@@ -822,7 +971,11 @@ export default function DepartmentsView({
                 className="btn-primary"
                 style={{ width: 'auto', padding: '10px 18px' }}
                 onClick={() => {
-                  setDocForm({ documentName: '', category: 'Department Policy', description: '' });
+                  setDocForm({
+                    documentName: '',
+                    category: docScope === 'task-documents' ? 'Task Document' : 'Department Policy',
+                    description: '',
+                  });
                   setSelectedDeptFile(null);
                   setUploadDocMsg({ type: '', text: '' });
                   setShowUploadDocModal(true);
@@ -836,8 +989,8 @@ export default function DepartmentsView({
               <p className="empty-state">Loading department documents...</p>
             ) : !deptDetail.documents || deptDetail.documents.length === 0 ? (
               <div className="dept-empty-panel">
-                <h4>No documents uploaded for {deptDetail.name}</h4>
-                <p>Upload department policies, SOPs, training guides, or meeting templates to keep records organized securely.</p>
+                <h4>No documents uploaded for {deptDetail.name} in this view</h4>
+                <p>Upload department files or assign tasks in {deptDetail.code} with attachments to populate `department-documents/{deptDetail.code}/`.</p>
               </div>
             ) : (
               <div className="table-responsive">
@@ -845,8 +998,8 @@ export default function DepartmentsView({
                   <thead>
                     <tr>
                       <th>Document Name</th>
-                      <th>Category</th>
-                      <th>Department</th>
+                      <th>Folder / Scope</th>
+                      <th>Category / Task Link</th>
                       <th>Uploaded By</th>
                       <th>Upload Date</th>
                       <th>File Size / Type</th>
@@ -856,6 +1009,7 @@ export default function DepartmentsView({
                   <tbody>
                     {deptDetail.documents.map((doc) => {
                       const badge = getFileTypeBadge(doc.fileType, doc.originalFileName);
+                      const scopeLabel = doc.documentScope === 'task-documents' ? 'task-documents/' : 'department-files/';
                       return (
                         <tr key={doc.id}>
                           <td>
@@ -868,10 +1022,29 @@ export default function DepartmentsView({
                             )}
                           </td>
                           <td>
-                            <span className="dept-doc-cat-badge">{doc.category}</span>
+                            <span
+                              className={`dept-scope-badge ${doc.documentScope === 'task-documents' ? 'task' : 'dept'}`}
+                              title={doc.storagePath}
+                            >
+                              {deptDetail.code}/{scopeLabel}
+                            </span>
                           </td>
-                          <td>{doc.departmentName}</td>
-                          <td>{doc.uploadedBy}</td>
+                          <td>
+                            <span className="dept-doc-cat-badge">{doc.category}</span>
+                            {doc.taskId && (
+                              <div style={{ fontSize: '11.5px', color: '#242052', marginTop: '4px', fontWeight: '600' }}>
+                                Task: {doc.taskTitle || `#${doc.taskId}`}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <div>{doc.uploadedBy}</div>
+                            {doc.uploadedRole && (
+                              <div style={{ fontSize: '11px', color: '#64748B', textTransform: 'capitalize' }}>
+                                ({doc.uploadedRole})
+                              </div>
+                            )}
+                          </td>
                           <td>{formatDate(doc.uploadedAt)}</td>
                           <td>
                             <span className="proof-ext-badge" style={{ marginRight: '6px' }}>{badge.text}</span>
@@ -1392,6 +1565,202 @@ export default function DepartmentsView({
                   <button type="button" className="btn-cancel" onClick={() => setShowUploadDocModal(false)}>Cancel</button>
                   <button type="submit" className="btn-save" disabled={uploadingDeptDoc}>
                     {uploadingDeptDoc ? 'Uploading...' : 'Upload Document'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* DETAIL TAB 5 & 6: HRD INTERN EMPLOYEES & EXPERIENCED EMPLOYEES */}
+        {(detailTab === 'hrd-interns' || detailTab === 'hrd-experienced') && deptDetail.isHRD && (
+          <div className="card">
+            {(() => {
+              const targetCat = detailTab === 'hrd-interns' ? 'INTERN' : 'EXPERIENCED';
+              const catLabel = targetCat === 'INTERN' ? 'Intern Employees' : 'Experienced Employees';
+              const q = hrdCatSearch.trim().toLowerCase();
+              const list = hrdCatEmployees
+                .filter((e) => (e.employeeCategory || 'EXPERIENCED') === targetCat)
+                .filter(
+                  (e) =>
+                    !q ||
+                    (e.name || '').toLowerCase().includes(q) ||
+                    (e.employeeCode || '').toLowerCase().includes(q) ||
+                    (e.department || '').toLowerCase().includes(q)
+                );
+
+              return (
+                <>
+                  <div className="hrd-hub-header">
+                    <div>
+                      <h3 className="section-card-title">HRD – {catLabel}</h3>
+                      <p style={{ fontSize: '13px', color: '#64748B', margin: '4px 0 0 0' }}>
+                        {targetCat === 'INTERN'
+                          ? 'Manage Intern personal records, confidential parent emergency contacts, college details, and internship timelines (HR/Admin restricted).'
+                          : 'Manage Experienced employee previous company records and confidential colleague references (HR/Admin restricted).'}
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className="formal-search-input"
+                        placeholder={`Search ${catLabel.toLowerCase()}...`}
+                        value={hrdCatSearch}
+                        onChange={(e) => setHrdCatSearch(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary-outline"
+                        onClick={fetchHrdCategorizedEmployees}
+                        disabled={loadingHrdCats}
+                      >
+                        {loadingHrdCats ? 'Loading...' : 'Refresh'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {loadingHrdCats ? (
+                    <p className="empty-state">Loading {catLabel.toLowerCase()}...</p>
+                  ) : list.length === 0 ? (
+                    <div className="dept-empty-panel">
+                      <h4>No {catLabel} found</h4>
+                      <p>
+                        {targetCat === 'INTERN'
+                          ? 'Select "Intern Employee" when creating an employee or edit an existing employee below to classify them as an Intern.'
+                          : 'Experienced employees and migrated staff appear here.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="table-responsive">
+                      <table className="formal-table">
+                        <thead>
+                          <tr>
+                            <th>Employee ID</th>
+                            <th>Employee Name</th>
+                            <th>Department</th>
+                            {targetCat === 'INTERN' ? (
+                              <>
+                                <th>College / Course</th>
+                                <th>Internship Role & Period</th>
+                                <th>Parent Contacts</th>
+                              </>
+                            ) : (
+                              <>
+                                <th>Latest Previous Company</th>
+                                <th>Previous Role</th>
+                                <th>References</th>
+                              </>
+                            )}
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {list.map((emp) => (
+                            <tr key={emp.userId}>
+                              <td style={{ fontFamily: 'monospace', fontWeight: '700' }}>{emp.employeeCode}</td>
+                              <td>
+                                <div style={{ fontWeight: '700', color: '#0F172A' }}>{emp.name}</div>
+                                <div style={{ fontSize: '12px', color: '#64748B' }}>{emp.email}</div>
+                              </td>
+                              <td>
+                                <span className={`dept-badge ${(emp.department || 'IT').toLowerCase()}`}>
+                                  {emp.department || 'IT'}
+                                </span>
+                              </td>
+                              {targetCat === 'INTERN' ? (
+                                <>
+                                  <td>
+                                    <div style={{ fontWeight: '600' }}>{emp.internSummary?.collegeName || '— Not entered —'}</div>
+                                    <div style={{ fontSize: '12px', color: '#64748B' }}>{emp.internSummary?.course || ''}</div>
+                                  </td>
+                                  <td>
+                                    <div>{emp.internSummary?.internshipRole || emp.position || 'Intern'}</div>
+                                    <div style={{ fontSize: '12px', color: '#64748B' }}>
+                                      {emp.internSummary?.internshipStartDate
+                                        ? `${emp.internSummary.internshipStartDate} → ${emp.internSummary.internshipEndDate || 'Ongoing'}`
+                                        : '—'}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <span className={`hrd-pill ${emp.internSummary?.hasParentContacts ? 'complete' : 'missing'}`}>
+                                      {emp.internSummary?.hasParentContacts ? 'On File (Private)' : 'Missing'}
+                                    </span>
+                                  </td>
+                                </>
+                              ) : (
+                                <>
+                                  <td>{emp.experienceSummary?.latestCompany || '—'}</td>
+                                  <td>{emp.experienceSummary?.latestDesignation || '—'}</td>
+                                  <td>
+                                    <span className={`hrd-pill ${(emp.experienceSummary?.referencesCount || 0) >= 2 ? 'complete' : 'missing'}`}>
+                                      {emp.experienceSummary?.referencesCount || 0} / 2 Provided
+                                    </span>
+                                  </td>
+                                </>
+                              )}
+                              <td>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn-tbl-sm primary"
+                                    onClick={() => openEditHrdCategoryModal(emp)}
+                                  >
+                                    Edit {targetCat === 'INTERN' ? 'Intern' : 'Experience'} Details
+                                  </button>
+                                  {onOpenEmployeeProfile && (
+                                    <button
+                                      type="button"
+                                      className="btn-tbl-sm"
+                                      onClick={() => onOpenEmployeeProfile(emp, 'personal')}
+                                    >
+                                      View Profile
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* MODAL: EDIT HRD CATEGORY PROFILE */}
+        {editingHrdCatEmp && (
+          <div className="modal-overlay" onClick={() => setEditingHrdCatEmp(null)}>
+            <div className="admin-settings-card hrd-large-form-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <h3>HRD Profile Details – {editingHrdCatEmp.name}</h3>
+                  <p>Employee ID: {editingHrdCatEmp.employeeCode} • Restricted confidential HRD records</p>
+                </div>
+                <button className="btn-close" onClick={() => setEditingHrdCatEmp(null)}>Cancel</button>
+              </div>
+              {hrdCatMsg.text && <div className={`settings-alert ${hrdCatMsg.type}`}>{hrdCatMsg.text}</div>}
+              <form onSubmit={handleSaveHrdCategoryProfile} className="settings-form">
+                <HrdCategoryFormFields
+                  employeeCategory={hrdCatFormCategory}
+                  onCategoryChange={setHrdCatFormCategory}
+                  personalDetails={hrdCatPersonal}
+                  onPersonalChange={setHrdCatPersonal}
+                  internDetails={hrdCatIntern}
+                  onInternChange={setHrdCatIntern}
+                  previousCompanies={hrdCatPrevCompanies}
+                  onPreviousCompaniesChange={setHrdCatPrevCompanies}
+                  professionalReferences={hrdCatRefs}
+                  onReferencesChange={setHrdCatRefs}
+                  departments={departments}
+                  requireFields={true}
+                />
+                <div className="modal-actions">
+                  <button type="button" className="btn-cancel" onClick={() => setEditingHrdCatEmp(null)}>Cancel</button>
+                  <button type="submit" className="btn-save" disabled={savingHrdCat}>
+                    {savingHrdCat ? 'Saving HRD Details...' : 'Save HRD Category Details'}
                   </button>
                 </div>
               </form>

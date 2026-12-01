@@ -7,6 +7,7 @@ const supabaseClientManager = require('./supabaseClient');
 const BUCKET_EMPLOYEE_DOCS = 'employee-documents';
 const BUCKET_COMMUNICATION_ATT = 'communication-attachments';
 const BUCKET_DEPARTMENT_DOCS = 'department-documents';
+const BUCKET_ATTENDANCE_EVIDENCE = 'attendance-evidence';
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 class SupabaseStorageService {
@@ -14,6 +15,7 @@ class SupabaseStorageService {
     this.BUCKET_EMPLOYEE_DOCS = BUCKET_EMPLOYEE_DOCS;
     this.BUCKET_COMMUNICATION_ATT = BUCKET_COMMUNICATION_ATT;
     this.BUCKET_DEPARTMENT_DOCS = BUCKET_DEPARTMENT_DOCS;
+    this.BUCKET_ATTENDANCE_EVIDENCE = BUCKET_ATTENDANCE_EVIDENCE;
   }
 
   isConfigured() {
@@ -124,22 +126,46 @@ class SupabaseStorageService {
 
   /**
    * Generates secure storage path for department documents.
-   * Path format: <deptCodeOrId>/<categorySlug>/deptdoc_<timestamp>_<randomHex>.<ext>
+   * Structured cleanly per department:
+   *   Task docs: <DEPT_CODE>/task-documents/[task-<id>_]deptdoc_<ts>_<hex>.<ext>
+   *   Dept files: <DEPT_CODE>/department-files/<categorySlug>/deptdoc_<ts>_<hex>.<ext>
    */
-  generateDepartmentDocumentPath(departmentId, category, originalName) {
+  generateDepartmentDocumentPath(departmentCodeOrId, category, originalName, options = {}) {
     const ext = path.extname(originalName).toLowerCase() || '.bin';
-    const categorySlug = this.getDepartmentCategorySlug(category);
-    const safeDeptId = String(departmentId || 'dept').replace(/[^a-zA-Z0-9_-]/g, '');
+    const rawDept = String(options.departmentCode || departmentCodeOrId || 'dept').trim();
+    const safeDeptFolder = rawDept.replace(/[^a-zA-Z0-9_-]/g, '') || 'dept';
+    const catLower = String(category || '').toLowerCase();
+    const isTaskDoc =
+      options.documentScope === 'task-documents' ||
+      catLower.includes('task document') ||
+      catLower === 'task-documents' ||
+      catLower.includes('task attachment') ||
+      Boolean(options.taskId);
+
     const randomHex = crypto.randomBytes(6).toString('hex');
     const timestamp = Date.now();
-    const secureFileName = `deptdoc_${timestamp}_${randomHex}${ext}`;
-    const storagePath = `${safeDeptId}/${categorySlug}/${secureFileName}`;
+    const safeTaskPrefix = options.taskId ? `task-${String(options.taskId).replace(/[^a-zA-Z0-9_-]/g, '')}_` : '';
+    const secureFileName = `${safeTaskPrefix}deptdoc_${timestamp}_${randomHex}${ext}`;
+
+    let storagePath;
+    let scope;
+    let categorySlug;
+    if (isTaskDoc) {
+      scope = 'task-documents';
+      categorySlug = 'task-documents';
+      storagePath = `${safeDeptFolder}/task-documents/${secureFileName}`;
+    } else {
+      scope = 'department-files';
+      categorySlug = this.getDepartmentCategorySlug(category);
+      storagePath = `${safeDeptFolder}/department-files/${categorySlug}/${secureFileName}`;
+    }
 
     return {
       storagePath,
       secureFileName,
       categorySlug,
-      safeDeptId,
+      scope,
+      safeDeptId: safeDeptFolder,
       fullObjectKey: `department-documents/${storagePath}`,
     };
   }
@@ -204,6 +230,14 @@ class SupabaseStorageService {
           fileSizeLimit: MAX_FILE_SIZE_BYTES,
         });
         console.log(`[SupabaseStorageService] Created private bucket: ${BUCKET_DEPARTMENT_DOCS}`);
+      }
+
+      if (!existingNames.includes(BUCKET_ATTENDANCE_EVIDENCE)) {
+        await client.storage.createBucket(BUCKET_ATTENDANCE_EVIDENCE, {
+          public: false,
+          fileSizeLimit: 5 * 1024 * 1024,
+        });
+        console.log(`[SupabaseStorageService] Created private bucket: ${BUCKET_ATTENDANCE_EVIDENCE}`);
       }
 
       return true;
@@ -637,17 +671,24 @@ class SupabaseStorageService {
     originalName,
     mimeType,
     departmentId,
+    departmentCode = '',
     departmentName = '',
     category = 'Other',
+    documentScope = 'department-files',
+    taskId = '',
+    taskTitle = '',
+    employeeId = '',
+    uploadedRole = 'admin',
     description = '',
     uploadedBy = 'Admin',
   }) {
     this.validateFile(buffer, originalName, mimeType);
 
-    const { storagePath, secureFileName, fullObjectKey } = this.generateDepartmentDocumentPath(
-      departmentId,
+    const { storagePath, secureFileName, fullObjectKey, scope } = this.generateDepartmentDocumentPath(
+      departmentCode || departmentId,
       category,
-      originalName
+      originalName,
+      { departmentCode, documentScope, taskId }
     );
 
     const client = this.getClient();
@@ -678,9 +719,15 @@ class SupabaseStorageService {
         } catch (_) {}
 
         try {
-          await client.from('department_documents').insert({
+          const { error: insertErr } = await client.from('department_documents').insert({
             department_id: String(departmentId),
             department_name: departmentName || String(departmentId),
+            department_code: departmentCode || String(departmentId),
+            document_scope: scope,
+            task_id: taskId ? String(taskId) : '',
+            task_title: taskTitle || '',
+            employee_id: employeeId ? String(employeeId) : '',
+            uploaded_role: uploadedRole || 'admin',
             document_name: originalName,
             original_file_name: originalName,
             category,
@@ -691,6 +738,21 @@ class SupabaseStorageService {
             description,
             uploaded_by: uploadedBy,
           });
+          if (insertErr) {
+            await client.from('department_documents').insert({
+              department_id: String(departmentId),
+              department_name: departmentName || String(departmentId),
+              document_name: originalName,
+              original_file_name: originalName,
+              category,
+              bucket_name: BUCKET_DEPARTMENT_DOCS,
+              storage_path: storagePath,
+              mime_type: mimeType,
+              file_size: buffer.length,
+              description,
+              uploaded_by: uploadedBy,
+            });
+          }
         } catch (_) {}
 
         return {
@@ -698,6 +760,7 @@ class SupabaseStorageService {
           bucket: BUCKET_DEPARTMENT_DOCS,
           storagePath,
           storageObjectKey: fullObjectKey,
+          documentScope: scope,
           fileName: secureFileName,
           fileSize: buffer.length,
           fileType: mimeType,
@@ -721,6 +784,7 @@ class SupabaseStorageService {
       bucket: BUCKET_DEPARTMENT_DOCS,
       storagePath,
       storageObjectKey: fullObjectKey,
+      documentScope: scope,
       fileName: secureFileName,
       fileSize: buffer.length,
       fileType: mimeType,
@@ -758,6 +822,7 @@ class SupabaseStorageService {
       const hasEmployeeDocs = bucketNames.includes(BUCKET_EMPLOYEE_DOCS);
       const hasCommunicationAtt = bucketNames.includes(BUCKET_COMMUNICATION_ATT);
       const hasDepartmentDocs = bucketNames.includes(BUCKET_DEPARTMENT_DOCS);
+      const hasAttendanceEvidence = bucketNames.includes(BUCKET_ATTENDANCE_EVIDENCE);
 
       return {
         connected: true,
@@ -768,6 +833,7 @@ class SupabaseStorageService {
           employeeDocuments: hasEmployeeDocs,
           communicationAttachments: hasCommunicationAtt,
           departmentDocuments: hasDepartmentDocs,
+          attendanceEvidence: hasAttendanceEvidence,
         },
         diagnostics,
       };
@@ -779,6 +845,52 @@ class SupabaseStorageService {
         diagnostics,
       };
     }
+  }
+
+  /**
+   * Stores an anonymized verification audit receipt in the private `attendance-evidence` bucket.
+   * STRICT PRIVACY: Explicitly omits any raw employee latitude or longitude!
+   */
+  async saveAttendanceVerificationEvidence(verificationRecord) {
+    if (!verificationRecord) return null;
+
+    // Strip any coordinate fields if somehow passed
+    const sanitizedReceipt = {
+      verificationId: verificationRecord.id,
+      attendanceId: verificationRecord.attendanceId || null,
+      employeeId: verificationRecord.employeeId,
+      eventType: verificationRecord.eventType,
+      gpsVerified: Boolean(verificationRecord.gpsVerified),
+      gpsAccuracyMeters: verificationRecord.gpsAccuracyMeters,
+      distanceFromOfficeMeters: verificationRecord.distanceFromOfficeMeters,
+      qrVerified: Boolean(verificationRecord.qrVerified),
+      verificationStatus: verificationRecord.verificationStatus,
+      failureReason: verificationRecord.failureReason || '',
+      verifiedAt: verificationRecord.verifiedAt,
+    };
+
+    const empFolder = this.getEmployeeFolderName(verificationRecord.employeeId);
+    const storagePath = `${empFolder}/${sanitizedReceipt.eventType.toLowerCase()}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.json`;
+    const buffer = Buffer.from(JSON.stringify(sanitizedReceipt, null, 2), 'utf8');
+
+    const client = this.getClient();
+    if (this.isConfigured() && client) {
+      try {
+        await this.ensureBuckets();
+        const { error } = await client.storage
+          .from(BUCKET_ATTENDANCE_EVIDENCE)
+          .upload(storagePath, buffer, { contentType: 'application/json', upsert: false });
+        if (!error) {
+          return { provider: 'supabase', bucket: BUCKET_ATTENDANCE_EVIDENCE, storagePath };
+        }
+      } catch (_) {}
+    }
+
+    // Local private fallback
+    const fallbackDir = path.join(this.getPrivateFallbackDir(), BUCKET_ATTENDANCE_EVIDENCE, empFolder);
+    if (!fs.existsSync(fallbackDir)) fs.mkdirSync(fallbackDir, { recursive: true });
+    fs.writeFileSync(path.join(this.getPrivateFallbackDir(), BUCKET_ATTENDANCE_EVIDENCE, storagePath), buffer);
+    return { provider: 'supabase_fallback', bucket: BUCKET_ATTENDANCE_EVIDENCE, storagePath };
   }
 }
 

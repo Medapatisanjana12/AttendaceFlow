@@ -335,6 +335,166 @@ async function ensureInitializedInternal() {
       { header: 'Updated_At', key: 'Updated_At', width: 25 },
     ];
 
+    // Sheet 9: OfficeLocations
+    const officeLocSheet = workbook.addWorksheet('OfficeLocations');
+    officeLocSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'office_name', key: 'office_name', width: 32 },
+      { header: 'latitude', key: 'latitude', width: 18 },
+      { header: 'longitude', key: 'longitude', width: 18 },
+      { header: 'registration_accuracy_meters', key: 'registration_accuracy_meters', width: 25 },
+      { header: 'allowed_radius_meters', key: 'allowed_radius_meters', width: 22 },
+      { header: 'is_active', key: 'is_active', width: 12 },
+      { header: 'registered_by', key: 'registered_by', width: 25 },
+      { header: 'created_at', key: 'created_at', width: 26 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 10: AttendanceRecords
+    const attRecordsSheet = workbook.addWorksheet('AttendanceRecords');
+    attRecordsSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'employee_id', key: 'employee_id', width: 22 },
+      { header: 'employee_name', key: 'employee_name', width: 28 },
+      { header: 'employee_email', key: 'employee_email', width: 32 },
+      { header: 'department', key: 'department', width: 18 },
+      { header: 'attendance_date', key: 'attendance_date', width: 16 },
+      { header: 'check_in_at', key: 'check_in_at', width: 26 },
+      { header: 'check_out_at', key: 'check_out_at', width: 26 },
+      { header: 'status', key: 'status', width: 18 },
+      { header: 'check_in_distance_meters', key: 'check_in_distance_meters', width: 22 },
+      { header: 'check_out_distance_meters', key: 'check_out_distance_meters', width: 22 },
+      { header: 'created_at', key: 'created_at', width: 26 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 11: AttendanceVerifications (NO RAW EMPLOYEE LAT/LNG)
+    const attVerifSheet = workbook.addWorksheet('AttendanceVerifications');
+    attVerifSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'attendance_id', key: 'attendance_id', width: 28 },
+      { header: 'employee_id', key: 'employee_id', width: 22 },
+      { header: 'event_type', key: 'event_type', width: 16 },
+      { header: 'gps_verified', key: 'gps_verified', width: 14 },
+      { header: 'gps_accuracy_meters', key: 'gps_accuracy_meters', width: 20 },
+      { header: 'distance_from_office_meters', key: 'distance_from_office_meters', width: 24 },
+      { header: 'qr_verified', key: 'qr_verified', width: 14 },
+      { header: 'verification_status', key: 'verification_status', width: 18 },
+      { header: 'failure_reason', key: 'failure_reason', width: 48 },
+      { header: 'verified_at', key: 'verified_at', width: 26 },
+    ];
+
+    // Sheet 12: QrTokens
+    const qrSheet = workbook.addWorksheet('QrTokens');
+    qrSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'token_hash', key: 'token_hash', width: 66 },
+      { header: 'office_id', key: 'office_id', width: 28 },
+      { header: 'expires_at', key: 'expires_at', width: 26 },
+      { header: 'is_used', key: 'is_used', width: 12 },
+      { header: 'used_at', key: 'used_at', width: 26 },
+      { header: 'used_by', key: 'used_by', width: 25 },
+      { header: 'created_at', key: 'created_at', width: 26 },
+    ];
+
+    // Sheet 13: AttendanceSettings
+    const attSettingsSheet = workbook.addWorksheet('AttendanceSettings');
+    attSettingsSheet.columns = [
+      { header: 'id', key: 'id', width: 16 },
+      { header: 'office_start_time', key: 'office_start_time', width: 18 },
+      { header: 'office_end_time', key: 'office_end_time', width: 18 },
+      { header: 'timezone', key: 'timezone', width: 24 },
+      { header: 'late_grace_period_minutes', key: 'late_grace_period_minutes', width: 26 },
+      { header: 'early_departure_grace_period_minutes', key: 'early_departure_grace_period_minutes', width: 32 },
+      { header: 'updated_by', key: 'updated_by', width: 24 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+    attSettingsSheet.addRow(['default', '10:00', '19:00', 'Asia/Kolkata', '0', '0', 'System Default', new Date().toISOString()]);
+
+    // Sheet 14: EmployeeProfiles (HRD Category Classification)
+    const empProfilesSheet = workbook.addWorksheet('EmployeeProfiles');
+    empProfilesSheet.columns = [
+      { header: 'employee_id', key: 'employee_id', width: 24 },
+      { header: 'employee_category', key: 'employee_category', width: 20 },
+      { header: 'date_of_birth', key: 'date_of_birth', width: 16 },
+      { header: 'gender', key: 'gender', width: 14 },
+      { header: 'residential_address', key: 'residential_address', width: 45 },
+      { header: 'reporting_manager', key: 'reporting_manager', width: 26 },
+      { header: 'updated_by', key: 'updated_by', width: 24 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 15: InternDetails
+    const internSheet = workbook.addWorksheet('InternDetails');
+    internSheet.columns = [
+      { header: 'employee_id', key: 'employee_id', width: 24 },
+      { header: 'father_name', key: 'father_name', width: 26 },
+      { header: 'father_contact', key: 'father_contact', width: 20 },
+      { header: 'father_email', key: 'father_email', width: 28 },
+      { header: 'mother_name', key: 'mother_name', width: 26 },
+      { header: 'mother_contact', key: 'mother_contact', width: 20 },
+      { header: 'mother_email', key: 'mother_email', width: 28 },
+      { header: 'college_name', key: 'college_name', width: 34 },
+      { header: 'university_name', key: 'university_name', width: 32 },
+      { header: 'course', key: 'course', width: 24 },
+      { header: 'specialization', key: 'specialization', width: 26 },
+      { header: 'academic_year', key: 'academic_year', width: 18 },
+      { header: 'graduation_year', key: 'graduation_year', width: 18 },
+      { header: 'college_address', key: 'college_address', width: 40 },
+      { header: 'college_contact', key: 'college_contact', width: 24 },
+      { header: 'internship_start_date', key: 'internship_start_date', width: 20 },
+      { header: 'internship_end_date', key: 'internship_end_date', width: 20 },
+      { header: 'assigned_department', key: 'assigned_department', width: 20 },
+      { header: 'reporting_manager', key: 'reporting_manager', width: 24 },
+      { header: 'internship_role', key: 'internship_role', width: 26 },
+      { header: 'internship_status', key: 'internship_status', width: 18 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 16: PreviousEmployment
+    const prevEmpSheet = workbook.addWorksheet('PreviousEmployment');
+    prevEmpSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'employee_id', key: 'employee_id', width: 24 },
+      { header: 'company_name', key: 'company_name', width: 32 },
+      { header: 'company_location', key: 'company_location', width: 26 },
+      { header: 'designation', key: 'designation', width: 28 },
+      { header: 'department', key: 'department', width: 22 },
+      { header: 'employment_start_date', key: 'employment_start_date', width: 20 },
+      { header: 'employment_end_date', key: 'employment_end_date', width: 20 },
+      { header: 'reason_for_leaving', key: 'reason_for_leaving', width: 38 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 17: ProfessionalReferences
+    const profRefSheet = workbook.addWorksheet('ProfessionalReferences');
+    profRefSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'employee_id', key: 'employee_id', width: 24 },
+      { header: 'reference_index', key: 'reference_index', width: 16 },
+      { header: 'reference_name', key: 'reference_name', width: 28 },
+      { header: 'designation', key: 'designation', width: 28 },
+      { header: 'company_name', key: 'company_name', width: 28 },
+      { header: 'relationship', key: 'relationship', width: 24 },
+      { header: 'contact_number', key: 'contact_number', width: 22 },
+      { header: 'official_email', key: 'official_email', width: 32 },
+      { header: 'updated_at', key: 'updated_at', width: 26 },
+    ];
+
+    // Sheet 18: OfficeQrCodes (Permanent Office QR Codes)
+    const officeQrSheet = workbook.addWorksheet('OfficeQrCodes');
+    officeQrSheet.columns = [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'office_id', key: 'office_id', width: 28 },
+      { header: 'qr_label', key: 'qr_label', width: 34 },
+      { header: 'token_hash', key: 'token_hash', width: 66 },
+      { header: 'qr_token', key: 'qr_token', width: 48 },
+      { header: 'is_active', key: 'is_active', width: 12 },
+      { header: 'created_by', key: 'created_by', width: 24 },
+      { header: 'created_at', key: 'created_at', width: 26 },
+      { header: 'deactivated_at', key: 'deactivated_at', width: 26 },
+    ];
+
     await safeWriteFile(workbook);
     console.log('[excelservice] Created tasks.xlsx with Tasks, Users, Attachments, Settings, EmployeeDocuments, and DocumentAuditLogs sheets');
   } else {
@@ -717,6 +877,190 @@ async function ensureInitializedInternal() {
           { header: 'Uploaded_By', key: 'Uploaded_By', width: 25 },
           { header: 'Uploaded_At', key: 'Uploaded_At', width: 25 },
           { header: 'Updated_At', key: 'Updated_At', width: 25 },
+        ];
+        needsSave = true;
+      }
+
+      let officeLocSheet = workbook.getWorksheet('OfficeLocations');
+      if (!officeLocSheet) {
+        officeLocSheet = workbook.addWorksheet('OfficeLocations');
+        officeLocSheet.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'office_name', key: 'office_name', width: 32 },
+          { header: 'latitude', key: 'latitude', width: 18 },
+          { header: 'longitude', key: 'longitude', width: 18 },
+          { header: 'registration_accuracy_meters', key: 'registration_accuracy_meters', width: 25 },
+          { header: 'allowed_radius_meters', key: 'allowed_radius_meters', width: 22 },
+          { header: 'is_active', key: 'is_active', width: 12 },
+          { header: 'registered_by', key: 'registered_by', width: 25 },
+          { header: 'created_at', key: 'created_at', width: 26 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      let attRecordsSheet = workbook.getWorksheet('AttendanceRecords');
+      if (!attRecordsSheet) {
+        attRecordsSheet = workbook.addWorksheet('AttendanceRecords');
+        attRecordsSheet.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'employee_id', key: 'employee_id', width: 22 },
+          { header: 'employee_name', key: 'employee_name', width: 28 },
+          { header: 'employee_email', key: 'employee_email', width: 32 },
+          { header: 'department', key: 'department', width: 18 },
+          { header: 'attendance_date', key: 'attendance_date', width: 16 },
+          { header: 'check_in_at', key: 'check_in_at', width: 26 },
+          { header: 'check_out_at', key: 'check_out_at', width: 26 },
+          { header: 'status', key: 'status', width: 18 },
+          { header: 'check_in_distance_meters', key: 'check_in_distance_meters', width: 22 },
+          { header: 'check_out_distance_meters', key: 'check_out_distance_meters', width: 22 },
+          { header: 'created_at', key: 'created_at', width: 26 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      let attVerifSheet = workbook.getWorksheet('AttendanceVerifications');
+      if (!attVerifSheet) {
+        attVerifSheet = workbook.addWorksheet('AttendanceVerifications');
+        attVerifSheet.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'attendance_id', key: 'attendance_id', width: 28 },
+          { header: 'employee_id', key: 'employee_id', width: 22 },
+          { header: 'event_type', key: 'event_type', width: 16 },
+          { header: 'gps_verified', key: 'gps_verified', width: 14 },
+          { header: 'gps_accuracy_meters', key: 'gps_accuracy_meters', width: 20 },
+          { header: 'distance_from_office_meters', key: 'distance_from_office_meters', width: 24 },
+          { header: 'qr_verified', key: 'qr_verified', width: 14 },
+          { header: 'verification_status', key: 'verification_status', width: 18 },
+          { header: 'failure_reason', key: 'failure_reason', width: 48 },
+          { header: 'verified_at', key: 'verified_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      let qrSheet = workbook.getWorksheet('QrTokens');
+      if (!qrSheet) {
+        qrSheet = workbook.addWorksheet('QrTokens');
+        qrSheet.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'token_hash', key: 'token_hash', width: 66 },
+          { header: 'office_id', key: 'office_id', width: 28 },
+          { header: 'expires_at', key: 'expires_at', width: 26 },
+          { header: 'is_used', key: 'is_used', width: 12 },
+          { header: 'used_at', key: 'used_at', width: 26 },
+          { header: 'used_by', key: 'used_by', width: 25 },
+          { header: 'created_at', key: 'created_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('AttendanceSettings')) {
+        const s = workbook.addWorksheet('AttendanceSettings');
+        s.columns = [
+          { header: 'id', key: 'id', width: 16 },
+          { header: 'office_start_time', key: 'office_start_time', width: 18 },
+          { header: 'office_end_time', key: 'office_end_time', width: 18 },
+          { header: 'timezone', key: 'timezone', width: 24 },
+          { header: 'late_grace_period_minutes', key: 'late_grace_period_minutes', width: 26 },
+          { header: 'early_departure_grace_period_minutes', key: 'early_departure_grace_period_minutes', width: 32 },
+          { header: 'updated_by', key: 'updated_by', width: 24 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        s.addRow(['default', '10:00', '19:00', 'Asia/Kolkata', '0', '0', 'System Default', new Date().toISOString()]);
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('EmployeeProfiles')) {
+        const s = workbook.addWorksheet('EmployeeProfiles');
+        s.columns = [
+          { header: 'employee_id', key: 'employee_id', width: 24 },
+          { header: 'employee_category', key: 'employee_category', width: 20 },
+          { header: 'date_of_birth', key: 'date_of_birth', width: 16 },
+          { header: 'gender', key: 'gender', width: 14 },
+          { header: 'residential_address', key: 'residential_address', width: 45 },
+          { header: 'reporting_manager', key: 'reporting_manager', width: 26 },
+          { header: 'updated_by', key: 'updated_by', width: 24 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('InternDetails')) {
+        const s = workbook.addWorksheet('InternDetails');
+        s.columns = [
+          { header: 'employee_id', key: 'employee_id', width: 24 },
+          { header: 'father_name', key: 'father_name', width: 26 },
+          { header: 'father_contact', key: 'father_contact', width: 20 },
+          { header: 'father_email', key: 'father_email', width: 28 },
+          { header: 'mother_name', key: 'mother_name', width: 26 },
+          { header: 'mother_contact', key: 'mother_contact', width: 20 },
+          { header: 'mother_email', key: 'mother_email', width: 28 },
+          { header: 'college_name', key: 'college_name', width: 34 },
+          { header: 'university_name', key: 'university_name', width: 32 },
+          { header: 'course', key: 'course', width: 24 },
+          { header: 'specialization', key: 'specialization', width: 26 },
+          { header: 'academic_year', key: 'academic_year', width: 18 },
+          { header: 'graduation_year', key: 'graduation_year', width: 18 },
+          { header: 'college_address', key: 'college_address', width: 40 },
+          { header: 'college_contact', key: 'college_contact', width: 24 },
+          { header: 'internship_start_date', key: 'internship_start_date', width: 20 },
+          { header: 'internship_end_date', key: 'internship_end_date', width: 20 },
+          { header: 'assigned_department', key: 'assigned_department', width: 20 },
+          { header: 'reporting_manager', key: 'reporting_manager', width: 24 },
+          { header: 'internship_role', key: 'internship_role', width: 26 },
+          { header: 'internship_status', key: 'internship_status', width: 18 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('PreviousEmployment')) {
+        const s = workbook.addWorksheet('PreviousEmployment');
+        s.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'employee_id', key: 'employee_id', width: 24 },
+          { header: 'company_name', key: 'company_name', width: 32 },
+          { header: 'company_location', key: 'company_location', width: 26 },
+          { header: 'designation', key: 'designation', width: 28 },
+          { header: 'department', key: 'department', width: 22 },
+          { header: 'employment_start_date', key: 'employment_start_date', width: 20 },
+          { header: 'employment_end_date', key: 'employment_end_date', width: 20 },
+          { header: 'reason_for_leaving', key: 'reason_for_leaving', width: 38 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('ProfessionalReferences')) {
+        const s = workbook.addWorksheet('ProfessionalReferences');
+        s.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'employee_id', key: 'employee_id', width: 24 },
+          { header: 'reference_index', key: 'reference_index', width: 16 },
+          { header: 'reference_name', key: 'reference_name', width: 28 },
+          { header: 'designation', key: 'designation', width: 28 },
+          { header: 'company_name', key: 'company_name', width: 28 },
+          { header: 'relationship', key: 'relationship', width: 24 },
+          { header: 'contact_number', key: 'contact_number', width: 22 },
+          { header: 'official_email', key: 'official_email', width: 32 },
+          { header: 'updated_at', key: 'updated_at', width: 26 },
+        ];
+        needsSave = true;
+      }
+
+      if (!workbook.getWorksheet('OfficeQrCodes')) {
+        const s = workbook.addWorksheet('OfficeQrCodes');
+        s.columns = [
+          { header: 'id', key: 'id', width: 28 },
+          { header: 'office_id', key: 'office_id', width: 28 },
+          { header: 'qr_label', key: 'qr_label', width: 34 },
+          { header: 'token_hash', key: 'token_hash', width: 66 },
+          { header: 'qr_token', key: 'qr_token', width: 48 },
+          { header: 'is_active', key: 'is_active', width: 12 },
+          { header: 'created_by', key: 'created_by', width: 24 },
+          { header: 'created_at', key: 'created_at', width: 26 },
+          { header: 'deactivated_at', key: 'deactivated_at', width: 26 },
         ];
         needsSave = true;
       }
@@ -1120,15 +1464,21 @@ async function getAllTasks() {
     const tasks = [];
     if (!sheet) return tasks;
 
-    // Build a lookup map of user email -> name so legacy tasks show the User's Name
+    // Build a lookup map of user email/name -> display name & department
     const userSheet = workbook.getWorksheet('Users');
     const emailToName = {};
+    const nameOrEmailToDept = {};
     if (userSheet) {
       userSheet.eachRow((row, rowNumber) => {
         if (rowNumber === 1) return;
         const uName = getCellValueString(row.getCell(2));
         const uEmail = getCellValueString(row.getCell(3)).toLowerCase();
+        const uUsername = getCellValueString(row.getCell(6)).toLowerCase();
+        const uDept = getCellValueString(row.getCell(7)) || 'IT';
         if (uEmail && uName) emailToName[uEmail] = uName;
+        if (uEmail) nameOrEmailToDept[uEmail] = uDept;
+        if (uName) nameOrEmailToDept[uName.toLowerCase()] = uDept;
+        if (uUsername) nameOrEmailToDept[uUsername] = uDept;
       });
     }
 
@@ -1138,6 +1488,13 @@ async function getAllTasks() {
       const rawAssigned = getCellValueString(row.getCell(2));
       const assignedEmail = getCellValueString(row.getCell(9)) || (rawAssigned.includes('@') ? rawAssigned.toLowerCase() : '');
       const displayName = emailToName[rawAssigned.toLowerCase()] || rawAssigned;
+      const cellDept = getCellValueString(row.getCell(16));
+      const resolvedDept =
+        cellDept ||
+        nameOrEmailToDept[assignedEmail.toLowerCase()] ||
+        nameOrEmailToDept[displayName.toLowerCase()] ||
+        nameOrEmailToDept[rawAssigned.toLowerCase()] ||
+        'IT';
 
       tasks.push({
         id: getCellValueString(row.getCell(1)),
@@ -1155,6 +1512,7 @@ async function getAllTasks() {
         createdAt: getCellValueString(row.getCell(13)),
         adminAttachment: getCellValueString(row.getCell(14)),
         adminChecked: getCellValueString(row.getCell(15)) === 'true' || getCellValueString(row.getCell(15)) === 'Checked',
+        department: resolvedDept,
       });
     });
 
@@ -1169,10 +1527,33 @@ async function addTask(taskData) {
     await safeReadFile(workbook);
     const sheet = workbook.getWorksheet('Tasks');
 
-    // Resolve user to store the User's Display Name in assignedTo
-    const user = await findUserByNameOrEmail(taskData.assignedTo);
+    // Resolve user directly from Users sheet (avoid nested withExcelLock calls)
+    const userSheet = workbook.getWorksheet('Users');
+    const targetLower = String(taskData.assignedTo || '').trim().toLowerCase();
+    let user = null;
+    if (userSheet && targetLower) {
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || user) return;
+        const uName = getCellValueString(row.getCell(2));
+        const uEmail = getCellValueString(row.getCell(3)).toLowerCase();
+        const uUsername = getCellValueString(row.getCell(6)).toLowerCase();
+        if (
+          uEmail === targetLower ||
+          uName.toLowerCase() === targetLower ||
+          uUsername === targetLower
+        ) {
+          user = {
+            id: getCellValueString(row.getCell(1)),
+            name: uName,
+            email: uEmail,
+            department: getCellValueString(row.getCell(7)) || 'IT',
+          };
+        }
+      });
+    }
     const assignedName = user ? user.name : taskData.assignedTo.trim();
     const assignedEmail = user ? user.email : (taskData.assignedTo.includes('@') ? taskData.assignedTo.trim().toLowerCase() : '');
+    const taskDepartment = (taskData.department && taskData.department !== 'All' ? taskData.department : '') || user?.department || 'IT';
 
     const nowIso = new Date().toISOString();
     const newTask = {
@@ -1191,6 +1572,7 @@ async function addTask(taskData) {
       createdAt: nowIso,
       adminAttachment: taskData.adminAttachment || taskData.attachment || '',
       adminChecked: false,
+      department: taskDepartment,
     };
 
     sheet.addRow([
@@ -1209,6 +1591,7 @@ async function addTask(taskData) {
       newTask.createdAt,
       newTask.adminAttachment,
       'false',
+      newTask.department,
     ]);
 
     await syncUserProgressSheet(workbook);
@@ -1450,6 +1833,24 @@ async function getUserProgressModules() {
       });
     }
 
+    const empProfileMap = {};
+    const empProfileSheet = workbook.getWorksheet('EmployeeProfiles');
+    if (empProfileSheet) {
+      empProfileSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        const empId = getCellValueString(row.getCell(1));
+        if (empId) {
+          empProfileMap[empId] = {
+            employeeCategory: getCellValueString(row.getCell(2)) || 'EXPERIENCED',
+            dateOfBirth: getCellValueString(row.getCell(3)) || '',
+            gender: getCellValueString(row.getCell(4)) || '',
+            residentialAddress: getCellValueString(row.getCell(5)) || '',
+            reportingManager: getCellValueString(row.getCell(6)) || '',
+          };
+        }
+      });
+    }
+
     const users = [];
     const userSheet = workbook.getWorksheet('Users');
     if (userSheet) {
@@ -1545,9 +1946,12 @@ async function getUserProgressModules() {
       const tasksWithFeedback = userTasks.filter((t) => t.adminFeedback && t.adminFeedback.trim());
       const latestFeedbackTask = tasksWithFeedback.length > 0 ? tasksWithFeedback[tasksWithFeedback.length - 1] : null;
 
+      const hrdProf = empProfileMap[String(user.id)] || {};
       return {
         userId: user.id,
         employeeCode: `EMP-${user.id}`,
+        employeeCategory: hrdProf.employeeCategory || 'EXPERIENCED',
+        reportingManager: hrdProf.reportingManager || '',
         name: user.name,
         username: user.username,
         email: user.email,
@@ -2479,6 +2883,15 @@ function normalizeDeptRow(row) {
 }
 
 function normalizeDeptDocRow(row) {
+  const category = getCellValueString(row.getCell(6));
+  const storagePath = getCellValueString(row.getCell(8));
+  const rawScope = getCellValueString(row.getCell(16));
+  const inferredScope =
+    rawScope ||
+    (category.toLowerCase().includes('task') || storagePath.includes('/task-documents/')
+      ? 'task-documents'
+      : 'department-files');
+
   return {
     id: getCellValueString(row.getCell(1)),
     documentId: getCellValueString(row.getCell(1)),
@@ -2486,15 +2899,21 @@ function normalizeDeptDocRow(row) {
     departmentName: getCellValueString(row.getCell(3)),
     documentName: getCellValueString(row.getCell(4)),
     originalFileName: getCellValueString(row.getCell(5)),
-    category: getCellValueString(row.getCell(6)),
+    category,
     bucketName: getCellValueString(row.getCell(7)) || 'department-documents',
-    storagePath: getCellValueString(row.getCell(8)),
+    storagePath,
     fileType: getCellValueString(row.getCell(9)) || 'application/octet-stream',
     fileSize: parseInt(getCellValueString(row.getCell(10)), 10) || 0,
     description: getCellValueString(row.getCell(11)),
     uploadedBy: getCellValueString(row.getCell(12)) || 'Admin',
     uploadedAt: getCellValueString(row.getCell(13)),
     updatedAt: getCellValueString(row.getCell(14)),
+    departmentCode: getCellValueString(row.getCell(15)),
+    documentScope: inferredScope,
+    taskId: getCellValueString(row.getCell(17)),
+    taskTitle: getCellValueString(row.getCell(18)),
+    employeeId: getCellValueString(row.getCell(19)),
+    uploadedRole: getCellValueString(row.getCell(20)) || 'admin',
   };
 }
 
@@ -2796,10 +3215,16 @@ async function deleteOrArchiveDepartment(deptId, { mode = 'archive' } = {}) {
 
 async function addDepartmentDocument({
   departmentId,
+  departmentCode = '',
   departmentName,
   documentName,
   originalFileName,
   category = 'Department Policy',
+  documentScope = 'department-files',
+  taskId = '',
+  taskTitle = '',
+  employeeId = '',
+  uploadedRole = 'admin',
   bucketName = 'department-documents',
   storagePath = '',
   fileType = 'application/octet-stream',
@@ -2832,6 +3257,12 @@ async function addDepartmentDocument({
       uploadedBy || 'Admin',
       now,
       now,
+      departmentCode || '',
+      documentScope || 'department-files',
+      taskId ? String(taskId).trim() : '',
+      taskTitle || '',
+      employeeId ? String(employeeId).trim() : '',
+      uploadedRole || 'admin',
     ];
 
     sheet.addRow(row);
@@ -2841,10 +3272,16 @@ async function addDepartmentDocument({
       id: docId,
       documentId: docId,
       departmentId: String(departmentId).trim(),
+      departmentCode: departmentCode || '',
       departmentName: departmentName || String(departmentId).trim(),
       documentName: documentName || originalFileName,
       originalFileName: originalFileName || documentName,
       category: category || 'Other',
+      documentScope: documentScope || 'department-files',
+      taskId: taskId ? String(taskId).trim() : '',
+      taskTitle: taskTitle || '',
+      employeeId: employeeId ? String(employeeId).trim() : '',
+      uploadedRole: uploadedRole || 'admin',
       bucketName: bucketName || 'department-documents',
       storagePath: storagePath || '',
       fileType: fileType || 'application/octet-stream',
@@ -2857,7 +3294,7 @@ async function addDepartmentDocument({
   });
 }
 
-async function getDepartmentDocuments(departmentId, { category, search, sort = 'newest' } = {}) {
+async function getDepartmentDocuments(departmentId, { category, scope, search, sort = 'newest' } = {}) {
   return withExcelLock(async () => {
     await ensureInitializedInternal();
     const workbook = new ExcelJS.Workbook();
@@ -2868,6 +3305,7 @@ async function getDepartmentDocuments(departmentId, { category, search, sort = '
     const docs = [];
     const targetId = departmentId ? String(departmentId).trim() : null;
     const targetCat = category && category !== 'All' ? String(category).trim().toLowerCase() : null;
+    const targetScope = scope && scope !== 'All' ? String(scope).trim().toLowerCase() : null;
     const q = search ? String(search).trim().toLowerCase() : null;
 
     sheet.eachRow((row, rowNumber) => {
@@ -2875,12 +3313,15 @@ async function getDepartmentDocuments(departmentId, { category, search, sort = '
       const d = normalizeDeptDocRow(row);
       if (targetId && d.departmentId !== targetId) return;
       if (targetCat && d.category.toLowerCase() !== targetCat) return;
+      if (targetScope && (d.documentScope || '').toLowerCase() !== targetScope) return;
       if (
         q &&
         !d.documentName.toLowerCase().includes(q) &&
         !d.originalFileName.toLowerCase().includes(q) &&
         !d.description.toLowerCase().includes(q) &&
-        !d.category.toLowerCase().includes(q)
+        !d.category.toLowerCase().includes(q) &&
+        !(d.taskTitle || '').toLowerCase().includes(q) &&
+        !(d.taskId || '').toLowerCase().includes(q)
       ) {
         return;
       }
@@ -2941,6 +3382,1222 @@ async function deleteDepartmentDocument(docId) {
   });
 }
 
+// --- OFFICE LOCATION & GPS + QR ATTENDANCE PERSISTENCE ---
+
+function normalizeOfficeLocationRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    officeName: getCellValueString(row.getCell(2)) || 'AIMV Tech HQ',
+    latitude: parseFloat(getCellValueString(row.getCell(3))),
+    longitude: parseFloat(getCellValueString(row.getCell(4))),
+    registrationAccuracyMeters: parseFloat(getCellValueString(row.getCell(5))) || 0,
+    allowedRadiusMeters: parseInt(getCellValueString(row.getCell(6)), 10) || 100,
+    isActive: getCellValueString(row.getCell(7)) === 'true',
+    registeredBy: getCellValueString(row.getCell(8)) || 'Admin',
+    createdAt: getCellValueString(row.getCell(9)),
+    updatedAt: getCellValueString(row.getCell(10)),
+  };
+}
+
+async function getActiveOfficeLocation() {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeLocations');
+    if (!sheet) return null;
+
+    let active = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = normalizeOfficeLocationRow(row);
+      if (rec.isActive) active = rec;
+    });
+    return active;
+  });
+}
+
+async function saveActiveOfficeLocation({
+  officeName = 'AIMV Tech HQ',
+  latitude,
+  longitude,
+  registrationAccuracyMeters = 0,
+  allowedRadiusMeters = 100,
+  registeredBy = 'Admin',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeLocations');
+    if (!sheet) throw new Error('OfficeLocations sheet not found');
+
+    const now = new Date().toISOString();
+    // Deactivate all prior rows to enforce single active office location
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      row.getCell(7).value = 'false';
+      row.getCell(10).value = now;
+    });
+
+    const id = `office_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const record = {
+      id,
+      officeName: String(officeName || 'AIMV Tech HQ').trim(),
+      latitude: Number(latitude),
+      longitude: Number(longitude),
+      registrationAccuracyMeters: Math.round(Number(registrationAccuracyMeters || 0) * 100) / 100,
+      allowedRadiusMeters: parseInt(allowedRadiusMeters, 10) || 100,
+      isActive: true,
+      registeredBy: String(registeredBy || 'Admin'),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    sheet.addRow([
+      record.id,
+      record.officeName,
+      String(record.latitude),
+      String(record.longitude),
+      String(record.registrationAccuracyMeters),
+      String(record.allowedRadiusMeters),
+      'true',
+      record.registeredBy,
+      record.createdAt,
+      record.updatedAt,
+    ]);
+
+    await safeWriteFile(workbook);
+    return record;
+  });
+}
+
+async function updateActiveOfficeRadius(allowedRadiusMeters) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeLocations');
+    if (!sheet) return null;
+
+    let updated = null;
+    const now = new Date().toISOString();
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(7)) === 'true') {
+        row.getCell(6).value = String(parseInt(allowedRadiusMeters, 10) || 100);
+        row.getCell(10).value = now;
+        updated = normalizeOfficeLocationRow(row);
+      }
+    });
+    if (updated) await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+function normalizeAttendanceRecordRow(row) {
+  const inDist = getCellValueString(row.getCell(10));
+  const outDist = getCellValueString(row.getCell(11));
+  const durMin = getCellValueString(row.getCell(16));
+  return {
+    id: getCellValueString(row.getCell(1)),
+    employeeId: getCellValueString(row.getCell(2)),
+    employeeName: getCellValueString(row.getCell(3)),
+    employeeEmail: getCellValueString(row.getCell(4)),
+    department: getCellValueString(row.getCell(5)),
+    attendanceDate: getCellValueString(row.getCell(6)),
+    checkInAt: getCellValueString(row.getCell(7)) || null,
+    checkOutAt: getCellValueString(row.getCell(8)) || null,
+    status: getCellValueString(row.getCell(9)),
+    checkInDistanceMeters: inDist !== '' ? parseFloat(inDist) : null,
+    checkOutDistanceMeters: outDist !== '' ? parseFloat(outDist) : null,
+    createdAt: getCellValueString(row.getCell(12)),
+    updatedAt: getCellValueString(row.getCell(13)),
+    arrivalStatus: getCellValueString(row.getCell(14)) || '',
+    departureStatus: getCellValueString(row.getCell(15)) || '',
+    workingDurationMinutes: durMin !== '' ? parseInt(durMin, 10) : null,
+    workingDurationLabel: getCellValueString(row.getCell(17)) || '',
+    correctionReason: getCellValueString(row.getCell(18)) || '',
+    correctedBy: getCellValueString(row.getCell(19)) || '',
+    correctedAt: getCellValueString(row.getCell(20)) || '',
+  };
+}
+
+async function getEmployeeAttendanceForDate(employeeId, attendanceDate) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceRecords');
+    if (!sheet) return null;
+
+    let found = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = normalizeAttendanceRecordRow(row);
+      if (String(rec.employeeId) === String(employeeId) && rec.attendanceDate === attendanceDate) {
+        found = rec;
+      }
+    });
+    return found;
+  });
+}
+
+async function getAllAttendanceRecords({ employeeId, date } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceRecords');
+    if (!sheet) return [];
+
+    const records = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = normalizeAttendanceRecordRow(row);
+      if (employeeId && String(rec.employeeId) !== String(employeeId)) return;
+      if (date && rec.attendanceDate !== date) return;
+      records.push(rec);
+    });
+    records.reverse();
+    return records;
+  });
+}
+
+async function upsertAttendanceRecord({
+  employeeId,
+  employeeName,
+  employeeEmail,
+  department,
+  attendanceDate,
+  eventType,
+  timestamp,
+  distanceMeters,
+  arrivalStatus = '',
+  departureStatus = '',
+  workingDurationMinutes = null,
+  workingDurationLabel = '',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceRecords');
+    if (!sheet) throw new Error('AttendanceRecords sheet not found');
+
+    let existingRow = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (
+        getCellValueString(row.getCell(2)) === String(employeeId) &&
+        getCellValueString(row.getCell(6)) === attendanceDate
+      ) {
+        existingRow = row;
+      }
+    });
+
+    if (existingRow) {
+      const existingCheckIn = getCellValueString(existingRow.getCell(7));
+      const existingCheckOut = getCellValueString(existingRow.getCell(8));
+      if (eventType === 'CHECK_OUT') {
+        if (!existingCheckIn) {
+          const err = new Error('Check-out is not permitted before checking in.');
+          err.statusCode = 409;
+          throw err;
+        }
+        if (existingCheckOut) {
+          const err = new Error('Attendance already completed for today (Checked In and Checked Out).');
+          err.statusCode = 409;
+          throw err;
+        }
+        existingRow.getCell(8).value = timestamp;
+        existingRow.getCell(9).value = 'Checked Out';
+        existingRow.getCell(11).value = String(distanceMeters);
+        if (departureStatus) existingRow.getCell(15).value = departureStatus;
+        if (workingDurationMinutes !== null && workingDurationMinutes !== undefined) {
+          existingRow.getCell(16).value = String(workingDurationMinutes);
+        }
+        if (workingDurationLabel) existingRow.getCell(17).value = workingDurationLabel;
+      } else {
+        if (existingCheckIn) {
+          const err = new Error(
+            existingCheckOut
+              ? 'Attendance already completed for today.'
+              : 'You are already checked in today.'
+          );
+          err.statusCode = 409;
+          throw err;
+        }
+        existingRow.getCell(7).value = timestamp;
+        existingRow.getCell(9).value = 'Checked In';
+        existingRow.getCell(10).value = String(distanceMeters);
+        if (arrivalStatus) existingRow.getCell(14).value = arrivalStatus;
+      }
+      existingRow.getCell(13).value = timestamp;
+      const updated = normalizeAttendanceRecordRow(existingRow);
+      await safeWriteFile(workbook);
+      return updated;
+    }
+
+    const id = `attrec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const record = {
+      id,
+      employeeId: String(employeeId),
+      employeeName: employeeName || 'Employee',
+      employeeEmail: employeeEmail || '',
+      department: department || 'IT',
+      attendanceDate,
+      checkInAt: eventType === 'CHECK_IN' ? timestamp : null,
+      checkOutAt: eventType === 'CHECK_OUT' ? timestamp : null,
+      status: eventType === 'CHECK_OUT' ? 'Checked Out' : 'Checked In',
+      checkInDistanceMeters: eventType === 'CHECK_IN' ? distanceMeters : null,
+      checkOutDistanceMeters: eventType === 'CHECK_OUT' ? distanceMeters : null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      arrivalStatus: eventType === 'CHECK_IN' ? arrivalStatus : '',
+      departureStatus: eventType === 'CHECK_OUT' ? departureStatus : '',
+      workingDurationMinutes,
+      workingDurationLabel,
+      correctionReason: '',
+      correctedBy: '',
+      correctedAt: '',
+    };
+
+    sheet.addRow([
+      record.id,
+      record.employeeId,
+      record.employeeName,
+      record.employeeEmail,
+      record.department,
+      record.attendanceDate,
+      record.checkInAt || '',
+      record.checkOutAt || '',
+      record.status,
+      record.checkInDistanceMeters !== null ? String(record.checkInDistanceMeters) : '',
+      record.checkOutDistanceMeters !== null ? String(record.checkOutDistanceMeters) : '',
+      record.createdAt,
+      record.updatedAt,
+      record.arrivalStatus || '',
+      record.departureStatus || '',
+      record.workingDurationMinutes !== null && record.workingDurationMinutes !== undefined
+        ? String(record.workingDurationMinutes)
+        : '',
+      record.workingDurationLabel || '',
+      '',
+      '',
+      '',
+    ]);
+
+    await safeWriteFile(workbook);
+    return record;
+  });
+}
+
+async function addAttendanceVerification({
+  attendanceId = '',
+  employeeId,
+  eventType,
+  gpsVerified,
+  gpsAccuracyMeters,
+  distanceFromOfficeMeters,
+  qrVerified,
+  verificationStatus,
+  failureReason = '',
+  verifiedAt,
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceVerifications');
+    if (!sheet) throw new Error('AttendanceVerifications sheet not found');
+
+    const id = `verif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const ts = verifiedAt || new Date().toISOString();
+    const record = {
+      id,
+      attendanceId: attendanceId || null,
+      employeeId: String(employeeId),
+      eventType,
+      gpsVerified: Boolean(gpsVerified),
+      gpsAccuracyMeters: Number(gpsAccuracyMeters || 0),
+      distanceFromOfficeMeters:
+        distanceFromOfficeMeters !== null && distanceFromOfficeMeters !== undefined
+          ? Number(distanceFromOfficeMeters)
+          : null,
+      qrVerified: Boolean(qrVerified),
+      verificationStatus,
+      failureReason: failureReason || '',
+      verifiedAt: ts,
+    };
+
+    sheet.addRow([
+      record.id,
+      record.attendanceId || '',
+      record.employeeId,
+      record.eventType,
+      String(record.gpsVerified),
+      String(record.gpsAccuracyMeters),
+      record.distanceFromOfficeMeters !== null ? String(record.distanceFromOfficeMeters) : '',
+      String(record.qrVerified),
+      record.verificationStatus,
+      record.failureReason,
+      record.verifiedAt,
+    ]);
+
+    await safeWriteFile(workbook);
+    return record;
+  });
+}
+
+async function getAttendanceVerifications({ employeeId, limit = 100 } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceVerifications');
+    if (!sheet) return [];
+
+    const list = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const empId = getCellValueString(row.getCell(3));
+      if (employeeId && String(empId) !== String(employeeId)) return;
+      const distStr = getCellValueString(row.getCell(7));
+      list.push({
+        id: getCellValueString(row.getCell(1)),
+        attendanceId: getCellValueString(row.getCell(2)) || null,
+        employeeId: empId,
+        eventType: getCellValueString(row.getCell(4)),
+        gpsVerified: getCellValueString(row.getCell(5)) === 'true',
+        gpsAccuracyMeters: parseFloat(getCellValueString(row.getCell(6))) || 0,
+        distanceFromOfficeMeters: distStr !== '' ? parseFloat(distStr) : null,
+        qrVerified: getCellValueString(row.getCell(8)) === 'true',
+        verificationStatus: getCellValueString(row.getCell(9)),
+        failureReason: getCellValueString(row.getCell(10)),
+        verifiedAt: getCellValueString(row.getCell(11)),
+      });
+    });
+
+    list.reverse();
+    return limit ? list.slice(0, limit) : list;
+  });
+}
+
+async function createQrTokenRecord({ tokenHash, officeId, expiresAt }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('QrTokens');
+    if (!sheet) throw new Error('QrTokens sheet not found');
+
+    const id = `qr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+    const rec = {
+      id,
+      tokenHash,
+      officeId: officeId || '',
+      expiresAt,
+      isUsed: false,
+      usedAt: null,
+      usedBy: null,
+      createdAt,
+    };
+
+    sheet.addRow([
+      rec.id,
+      rec.tokenHash,
+      rec.officeId,
+      rec.expiresAt,
+      'false',
+      '',
+      '',
+      rec.createdAt,
+    ]);
+
+    await safeWriteFile(workbook);
+    return rec;
+  });
+}
+
+async function findQrTokenByHash(tokenHash) {
+  if (!tokenHash) return null;
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('QrTokens');
+    if (!sheet) return null;
+
+    let found = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || found) return;
+      if (getCellValueString(row.getCell(2)) === tokenHash) {
+        found = {
+          id: getCellValueString(row.getCell(1)),
+          tokenHash: getCellValueString(row.getCell(2)),
+          officeId: getCellValueString(row.getCell(3)),
+          expiresAt: getCellValueString(row.getCell(4)),
+          isUsed: getCellValueString(row.getCell(5)) === 'true',
+          usedAt: getCellValueString(row.getCell(6)) || null,
+          usedBy: getCellValueString(row.getCell(7)) || null,
+          createdAt: getCellValueString(row.getCell(8)),
+        };
+      }
+    });
+    return found;
+  });
+}
+
+async function markQrTokenUsed(tokenHash, usedBy) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('QrTokens');
+    if (!sheet) return false;
+
+    let updated = false;
+    const now = new Date().toISOString();
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || updated) return;
+      if (getCellValueString(row.getCell(2)) === tokenHash) {
+        row.getCell(5).value = 'true';
+        row.getCell(6).value = now;
+        row.getCell(7).value = String(usedBy || '');
+        updated = true;
+      }
+    });
+    if (updated) await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+async function getAttendanceRecordById(recordId) {
+  if (!recordId) return null;
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceRecords');
+    if (!sheet) return null;
+
+    let found = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || found) return;
+      if (getCellValueString(row.getCell(1)) === String(recordId).trim()) {
+        found = normalizeAttendanceRecordRow(row);
+      }
+    });
+    return found;
+  });
+}
+
+async function correctAttendanceRecord(
+  recordId,
+  {
+    checkInAt,
+    checkOutAt,
+    arrivalStatus,
+    departureStatus,
+    workingDurationMinutes,
+    workingDurationLabel,
+    status,
+    correctionReason,
+    correctedBy,
+    correctedAt,
+  }
+) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceRecords');
+    if (!sheet) return null;
+
+    let updated = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || updated) return;
+      if (getCellValueString(row.getCell(1)) === String(recordId).trim()) {
+        if (checkInAt !== undefined) row.getCell(7).value = checkInAt || '';
+        if (checkOutAt !== undefined) row.getCell(8).value = checkOutAt || '';
+        if (status !== undefined) row.getCell(9).value = status;
+        row.getCell(13).value = correctedAt || new Date().toISOString();
+        row.getCell(14).value = arrivalStatus || '';
+        row.getCell(15).value = departureStatus || '';
+        row.getCell(16).value =
+          workingDurationMinutes !== null && workingDurationMinutes !== undefined
+            ? String(workingDurationMinutes)
+            : '';
+        row.getCell(17).value = workingDurationLabel || '';
+        row.getCell(18).value = correctionReason || '';
+        row.getCell(19).value = correctedBy || 'Admin';
+        row.getCell(20).value = correctedAt || new Date().toISOString();
+        updated = normalizeAttendanceRecordRow(row);
+      }
+    });
+
+    if (updated) await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+// --- PERMANENT OFFICE QR CODE PERSISTENCE ---
+
+function normalizeOfficeQrRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    officeId: getCellValueString(row.getCell(2)),
+    qrLabel: getCellValueString(row.getCell(3)) || 'Office Entrance Permanent QR',
+    tokenHash: getCellValueString(row.getCell(4)),
+    qrToken: getCellValueString(row.getCell(5)),
+    isActive: getCellValueString(row.getCell(6)) === 'true',
+    createdBy: getCellValueString(row.getCell(7)) || 'Admin',
+    createdAt: getCellValueString(row.getCell(8)),
+    deactivatedAt: getCellValueString(row.getCell(9)) || null,
+  };
+}
+
+async function getActivePermanentOfficeQr(officeId = null) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) return null;
+
+    let active = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = normalizeOfficeQrRow(row);
+      if (rec.isActive && (!officeId || String(rec.officeId) === String(officeId))) {
+        active = rec;
+      }
+    });
+    return active;
+  });
+}
+
+async function getLatestPermanentOfficeQr(officeId = null) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) return null;
+
+    let latest = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = normalizeOfficeQrRow(row);
+      if (!officeId || String(rec.officeId) === String(officeId)) {
+        latest = rec;
+      }
+    });
+    return latest;
+  });
+}
+
+async function deactivatePermanentOfficeQrs(officeId = null) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) return 0;
+
+    const now = new Date().toISOString();
+    let count = 0;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const isAct = getCellValueString(row.getCell(6)) === 'true';
+      const rowOffice = getCellValueString(row.getCell(2));
+      if (isAct && (!officeId || String(rowOffice) === String(officeId))) {
+        row.getCell(6).value = 'false';
+        row.getCell(9).value = now;
+        count++;
+      }
+    });
+    if (count > 0) await safeWriteFile(workbook);
+    return count;
+  });
+}
+
+async function createPermanentOfficeQrRecord({
+  id,
+  officeId,
+  qrLabel = 'Office Entrance Permanent QR',
+  tokenHash,
+  qrToken,
+  createdBy = 'Admin',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) throw new Error('OfficeQrCodes sheet not found');
+
+    const now = new Date().toISOString();
+    // Enforce ONE active QR code by deactivating prior active ones
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(6)) === 'true') {
+        row.getCell(6).value = 'false';
+        row.getCell(9).value = now;
+      }
+    });
+
+    const rec = {
+      id: id || `OFFQR-${Date.now().toString().slice(-6)}${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      officeId: String(officeId || ''),
+      qrLabel: String(qrLabel || 'Office Entrance Permanent QR').trim(),
+      tokenHash,
+      qrToken,
+      isActive: true,
+      createdBy: String(createdBy || 'Admin'),
+      createdAt: now,
+      deactivatedAt: null,
+    };
+
+    sheet.addRow([
+      rec.id,
+      rec.officeId,
+      rec.qrLabel,
+      rec.tokenHash,
+      rec.qrToken,
+      'true',
+      rec.createdBy,
+      rec.createdAt,
+      '',
+    ]);
+
+    await safeWriteFile(workbook);
+    return rec;
+  });
+}
+
+async function updatePermanentOfficeQrOfficeId(qrId, newOfficeId, qrLabel = null) {
+  if (!qrId || !newOfficeId) return null;
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) return null;
+
+    let updated = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(1)) === String(qrId) && getCellValueString(row.getCell(6)) === 'true') {
+        row.getCell(2).value = String(newOfficeId);
+        if (qrLabel) row.getCell(3).value = String(qrLabel).trim();
+        updated = normalizeOfficeQrRow(row);
+      }
+    });
+    if (updated) await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+async function findPermanentOfficeQrByHash(tokenHash) {
+  if (!tokenHash) return null;
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('OfficeQrCodes');
+    if (!sheet) return null;
+
+    let activeMatch = null;
+    let latestMatch = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(4)) === tokenHash) {
+        const rec = normalizeOfficeQrRow(row);
+        latestMatch = rec;
+        if (rec.isActive) activeMatch = rec;
+      }
+    });
+    return activeMatch || latestMatch;
+  });
+}
+
+async function getAttendanceSettingsExcel() {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceSettings');
+    const defaults = {
+      id: 'default',
+      officeStartTime: '10:00',
+      officeEndTime: '19:00',
+      timezone: 'Asia/Kolkata',
+      lateGracePeriodMinutes: 0,
+      earlyDepartureGracePeriodMinutes: 0,
+      updatedBy: 'System Default',
+      updatedAt: new Date().toISOString(),
+    };
+    if (!sheet) return defaults;
+
+    let settings = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(1)) === 'default' || !settings) {
+        settings = {
+          id: getCellValueString(row.getCell(1)) || 'default',
+          officeStartTime: getCellValueString(row.getCell(2)) || '10:00',
+          officeEndTime: getCellValueString(row.getCell(3)) || '19:00',
+          timezone: getCellValueString(row.getCell(4)) || 'Asia/Kolkata',
+          lateGracePeriodMinutes: parseInt(getCellValueString(row.getCell(5)), 10) || 0,
+          earlyDepartureGracePeriodMinutes: parseInt(getCellValueString(row.getCell(6)), 10) || 0,
+          updatedBy: getCellValueString(row.getCell(7)) || 'Admin',
+          updatedAt: getCellValueString(row.getCell(8)) || new Date().toISOString(),
+        };
+      }
+    });
+    return settings || defaults;
+  });
+}
+
+async function saveAttendanceSettingsExcel({
+  officeStartTime,
+  officeEndTime,
+  timezone,
+  lateGracePeriodMinutes,
+  earlyDepartureGracePeriodMinutes,
+  updatedBy = 'Admin',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('AttendanceSettings');
+    if (!sheet) throw new Error('AttendanceSettings sheet not found');
+
+    const now = new Date().toISOString();
+    let updatedRow = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || updatedRow) return;
+      if (getCellValueString(row.getCell(1)) === 'default') {
+        row.getCell(2).value = officeStartTime;
+        row.getCell(3).value = officeEndTime;
+        row.getCell(4).value = timezone;
+        row.getCell(5).value = String(lateGracePeriodMinutes);
+        row.getCell(6).value = String(earlyDepartureGracePeriodMinutes);
+        row.getCell(7).value = updatedBy;
+        row.getCell(8).value = now;
+        updatedRow = row;
+      }
+    });
+
+    if (!updatedRow) {
+      sheet.addRow([
+        'default',
+        officeStartTime,
+        officeEndTime,
+        timezone,
+        String(lateGracePeriodMinutes),
+        String(earlyDepartureGracePeriodMinutes),
+        updatedBy,
+        now,
+      ]);
+    }
+
+    await safeWriteFile(workbook);
+    return {
+      id: 'default',
+      officeStartTime,
+      officeEndTime,
+      timezone,
+      lateGracePeriodMinutes,
+      earlyDepartureGracePeriodMinutes,
+      updatedBy,
+      updatedAt: now,
+    };
+  });
+}
+
+// --- HRD EMPLOYEE CATEGORIES (INTERN / EXPERIENCED) PERSISTENCE ---
+
+async function getAllEmployeeProfileRecords() {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('EmployeeProfiles');
+    if (!sheet) return [];
+
+    const profiles = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const empId = getCellValueString(row.getCell(1));
+      if (!empId) return;
+      profiles.push({
+        employeeId: empId,
+        employeeCategory: getCellValueString(row.getCell(2)) || 'EXPERIENCED',
+        dateOfBirth: getCellValueString(row.getCell(3)) || '',
+        gender: getCellValueString(row.getCell(4)) || '',
+        residentialAddress: getCellValueString(row.getCell(5)) || '',
+        reportingManager: getCellValueString(row.getCell(6)) || '',
+        updatedBy: getCellValueString(row.getCell(7)) || '',
+        updatedAt: getCellValueString(row.getCell(8)) || '',
+      });
+    });
+    return profiles;
+  });
+}
+
+async function getEmployeeProfileRecord(employeeId) {
+  const all = await getAllEmployeeProfileRecords();
+  return all.find((p) => String(p.employeeId) === String(employeeId)) || null;
+}
+
+async function saveEmployeeProfileRecord({
+  employeeId,
+  employeeCategory = 'EXPERIENCED',
+  dateOfBirth = '',
+  gender = '',
+  residentialAddress = '',
+  reportingManager = '',
+  updatedBy = 'Admin',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('EmployeeProfiles');
+    if (!sheet) throw new Error('EmployeeProfiles sheet not found');
+
+    const now = new Date().toISOString();
+    const empId = String(employeeId).trim();
+    const normCategory = String(employeeCategory).toUpperCase() === 'INTERN' ? 'INTERN' : 'EXPERIENCED';
+    let foundRow = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || foundRow) return;
+      if (getCellValueString(row.getCell(1)) === empId) {
+        row.getCell(2).value = normCategory;
+        row.getCell(3).value = dateOfBirth || '';
+        row.getCell(4).value = gender || '';
+        row.getCell(5).value = residentialAddress || '';
+        row.getCell(6).value = reportingManager || '';
+        row.getCell(7).value = updatedBy || 'Admin';
+        row.getCell(8).value = now;
+        foundRow = row;
+      }
+    });
+
+    if (!foundRow) {
+      sheet.addRow([
+        empId,
+        normCategory,
+        dateOfBirth || '',
+        gender || '',
+        residentialAddress || '',
+        reportingManager || '',
+        updatedBy || 'Admin',
+        now,
+      ]);
+    }
+
+    await safeWriteFile(workbook);
+    return {
+      employeeId: empId,
+      employeeCategory: normCategory,
+      dateOfBirth: dateOfBirth || '',
+      gender: gender || '',
+      residentialAddress: residentialAddress || '',
+      reportingManager: reportingManager || '',
+      updatedBy: updatedBy || 'Admin',
+      updatedAt: now,
+    };
+  });
+}
+
+async function getInternDetailsRecord(employeeId) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('InternDetails');
+    if (!sheet) return null;
+
+    const empId = String(employeeId).trim();
+    let found = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || found) return;
+      if (getCellValueString(row.getCell(1)) === empId) {
+        found = {
+          employeeId: empId,
+          fatherName: getCellValueString(row.getCell(2)),
+          fatherContact: getCellValueString(row.getCell(3)),
+          fatherEmail: getCellValueString(row.getCell(4)),
+          motherName: getCellValueString(row.getCell(5)),
+          motherContact: getCellValueString(row.getCell(6)),
+          motherEmail: getCellValueString(row.getCell(7)),
+          collegeName: getCellValueString(row.getCell(8)),
+          universityName: getCellValueString(row.getCell(9)),
+          course: getCellValueString(row.getCell(10)),
+          specialization: getCellValueString(row.getCell(11)),
+          academicYear: getCellValueString(row.getCell(12)),
+          graduationYear: getCellValueString(row.getCell(13)),
+          collegeAddress: getCellValueString(row.getCell(14)),
+          collegeContact: getCellValueString(row.getCell(15)),
+          internshipStartDate: getCellValueString(row.getCell(16)),
+          internshipEndDate: getCellValueString(row.getCell(17)),
+          assignedDepartment: getCellValueString(row.getCell(18)),
+          reportingManager: getCellValueString(row.getCell(19)),
+          internshipRole: getCellValueString(row.getCell(20)),
+          internshipStatus: getCellValueString(row.getCell(21)) || 'Active',
+          updatedAt: getCellValueString(row.getCell(22)),
+        };
+      }
+    });
+    return found;
+  });
+}
+
+async function saveInternDetailsRecord(employeeId, details = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('InternDetails');
+    if (!sheet) throw new Error('InternDetails sheet not found');
+
+    const empId = String(employeeId).trim();
+    const now = new Date().toISOString();
+    const vals = [
+      empId,
+      details.fatherName || '',
+      details.fatherContact || '',
+      details.fatherEmail || '',
+      details.motherName || '',
+      details.motherContact || '',
+      details.motherEmail || '',
+      details.collegeName || '',
+      details.universityName || '',
+      details.course || '',
+      details.specialization || '',
+      details.academicYear || '',
+      details.graduationYear || '',
+      details.collegeAddress || '',
+      details.collegeContact || '',
+      details.internshipStartDate || '',
+      details.internshipEndDate || '',
+      details.assignedDepartment || '',
+      details.reportingManager || '',
+      details.internshipRole || '',
+      details.internshipStatus || 'Active',
+      now,
+    ];
+
+    let foundRow = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || foundRow) return;
+      if (getCellValueString(row.getCell(1)) === empId) {
+        vals.forEach((v, idx) => {
+          row.getCell(idx + 1).value = v;
+        });
+        foundRow = row;
+      }
+    });
+    if (!foundRow) sheet.addRow(vals);
+
+    await safeWriteFile(workbook);
+    return {
+      employeeId: empId,
+      fatherName: vals[1],
+      fatherContact: vals[2],
+      fatherEmail: vals[3],
+      motherName: vals[4],
+      motherContact: vals[5],
+      motherEmail: vals[6],
+      collegeName: vals[7],
+      universityName: vals[8],
+      course: vals[9],
+      specialization: vals[10],
+      academicYear: vals[11],
+      graduationYear: vals[12],
+      collegeAddress: vals[13],
+      collegeContact: vals[14],
+      internshipStartDate: vals[15],
+      internshipEndDate: vals[16],
+      assignedDepartment: vals[17],
+      reportingManager: vals[18],
+      internshipRole: vals[19],
+      internshipStatus: vals[20],
+      updatedAt: now,
+    };
+  });
+}
+
+async function getPreviousEmploymentRecords(employeeId) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('PreviousEmployment');
+    if (!sheet) return [];
+
+    const empId = String(employeeId).trim();
+    const list = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(2)) === empId) {
+        list.push({
+          id: getCellValueString(row.getCell(1)),
+          employeeId: empId,
+          companyName: getCellValueString(row.getCell(3)),
+          companyLocation: getCellValueString(row.getCell(4)),
+          designation: getCellValueString(row.getCell(5)),
+          department: getCellValueString(row.getCell(6)),
+          employmentStartDate: getCellValueString(row.getCell(7)),
+          employmentEndDate: getCellValueString(row.getCell(8)),
+          reasonForLeaving: getCellValueString(row.getCell(9)),
+          updatedAt: getCellValueString(row.getCell(10)),
+        });
+      }
+    });
+    return list;
+  });
+}
+
+async function savePreviousEmploymentRecords(employeeId, companies = []) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('PreviousEmployment');
+    if (!sheet) throw new Error('PreviousEmployment sheet not found');
+
+    const empId = String(employeeId).trim();
+    for (let r = sheet.rowCount; r >= 2; r--) {
+      if (getCellValueString(sheet.getRow(r).getCell(2)) === empId) {
+        sheet.spliceRows(r, 1);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const saved = [];
+    for (const c of companies) {
+      if (!c || (!c.companyName && !c.designation)) continue;
+      const rec = {
+        id: c.id || `prev_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        employeeId: empId,
+        companyName: String(c.companyName || '').trim(),
+        companyLocation: String(c.companyLocation || '').trim(),
+        designation: String(c.designation || '').trim(),
+        department: String(c.department || '').trim(),
+        employmentStartDate: String(c.employmentStartDate || '').trim(),
+        employmentEndDate: String(c.employmentEndDate || '').trim(),
+        reasonForLeaving: String(c.reasonForLeaving || '').trim(),
+        updatedAt: now,
+      };
+      sheet.addRow([
+        rec.id,
+        rec.employeeId,
+        rec.companyName,
+        rec.companyLocation,
+        rec.designation,
+        rec.department,
+        rec.employmentStartDate,
+        rec.employmentEndDate,
+        rec.reasonForLeaving,
+        rec.updatedAt,
+      ]);
+      saved.push(rec);
+    }
+
+    await safeWriteFile(workbook);
+    return saved;
+  });
+}
+
+async function getProfessionalReferencesRecords(employeeId) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('ProfessionalReferences');
+    if (!sheet) return [];
+
+    const empId = String(employeeId).trim();
+    const list = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(2)) === empId) {
+        list.push({
+          id: getCellValueString(row.getCell(1)),
+          employeeId: empId,
+          referenceIndex: parseInt(getCellValueString(row.getCell(3)), 10) || list.length + 1,
+          referenceName: getCellValueString(row.getCell(4)),
+          designation: getCellValueString(row.getCell(5)),
+          companyName: getCellValueString(row.getCell(6)),
+          relationship: getCellValueString(row.getCell(7)),
+          contactNumber: getCellValueString(row.getCell(8)),
+          officialEmail: getCellValueString(row.getCell(9)),
+          updatedAt: getCellValueString(row.getCell(10)),
+        });
+      }
+    });
+    return list.sort((a, b) => a.referenceIndex - b.referenceIndex);
+  });
+}
+
+async function saveProfessionalReferencesRecords(employeeId, references = []) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('ProfessionalReferences');
+    if (!sheet) throw new Error('ProfessionalReferences sheet not found');
+
+    const empId = String(employeeId).trim();
+    for (let r = sheet.rowCount; r >= 2; r--) {
+      if (getCellValueString(sheet.getRow(r).getCell(2)) === empId) {
+        sheet.spliceRows(r, 1);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const saved = [];
+    references.forEach((ref, idx) => {
+      if (!ref || (!ref.referenceName && !ref.contactNumber && !ref.officialEmail)) return;
+      const rec = {
+        id: ref.id || `pref_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        employeeId: empId,
+        referenceIndex: ref.referenceIndex || idx + 1,
+        referenceName: String(ref.referenceName || '').trim(),
+        designation: String(ref.designation || '').trim(),
+        companyName: String(ref.companyName || '').trim(),
+        relationship: String(ref.relationship || '').trim(),
+        contactNumber: String(ref.contactNumber || '').trim(),
+        officialEmail: String(ref.officialEmail || '').trim().toLowerCase(),
+        updatedAt: now,
+      };
+      sheet.addRow([
+        rec.id,
+        rec.employeeId,
+        String(rec.referenceIndex),
+        rec.referenceName,
+        rec.designation,
+        rec.companyName,
+        rec.relationship,
+        rec.contactNumber,
+        rec.officialEmail,
+        rec.updatedAt,
+      ]);
+      saved.push(rec);
+    });
+
+    await safeWriteFile(workbook);
+    return saved;
+  });
+}
+
 module.exports = {
   initExcel,
   findUserByEmail,
@@ -2983,4 +4640,34 @@ module.exports = {
   getDepartmentDocuments,
   getDepartmentDocumentById,
   deleteDepartmentDocument,
+  getActiveOfficeLocation,
+  saveActiveOfficeLocation,
+  updateActiveOfficeRadius,
+  getEmployeeAttendanceForDate,
+  getAllAttendanceRecords,
+  upsertAttendanceRecord,
+  getAttendanceRecordById,
+  correctAttendanceRecord,
+  getAttendanceSettingsExcel,
+  saveAttendanceSettingsExcel,
+  getAllEmployeeProfileRecords,
+  getEmployeeProfileRecord,
+  saveEmployeeProfileRecord,
+  getInternDetailsRecord,
+  saveInternDetailsRecord,
+  getPreviousEmploymentRecords,
+  savePreviousEmploymentRecords,
+  getProfessionalReferencesRecords,
+  saveProfessionalReferencesRecords,
+  addAttendanceVerification,
+  getAttendanceVerifications,
+  createQrTokenRecord,
+  findQrTokenByHash,
+  markQrTokenUsed,
+  getActivePermanentOfficeQr,
+  getLatestPermanentOfficeQr,
+  deactivatePermanentOfficeQrs,
+  createPermanentOfficeQrRecord,
+  updatePermanentOfficeQrOfficeId,
+  findPermanentOfficeQrByHash,
 };

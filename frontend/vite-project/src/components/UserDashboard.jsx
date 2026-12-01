@@ -4,6 +4,7 @@ import socket from '../socket';
 import { API_BASE_URL, BACKEND_URL } from '../config';
 import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
 import { formatFileSize, formatDate, getFileTypeBadge } from './AttachmentManager';
+import EmployeeAttendanceSection from './EmployeeAttendanceSection';
 
 const API_URL = API_BASE_URL;
 
@@ -21,10 +22,21 @@ function StatusBadge({ status }) {
   );
 }
 
-export default function UserDashboard({ userEmail, currentUser, onLogout }) {
-  // Navigation: 'personal' | 'tasks' | 'documents'
-  const [activeSection, setActiveSection] = useState('tasks');
+export default function UserDashboard({ userEmail, currentUser, onLogout, routeTab, onNavigateSection }) {
+  // Navigation synced with URL route: 'personal' | 'tasks' | 'documents' | 'attendance'
+  const [activeSection, setActiveSectionState] = useState(routeTab || 'tasks');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (routeTab && routeTab !== activeSection) {
+      setActiveSectionState(routeTab);
+    }
+  }, [routeTab]);
+
+  const setActiveSection = (nextSec) => {
+    setActiveSectionState(nextSec);
+    if (onNavigateSection) onNavigateSection(nextSec);
+  };
 
   // Profile State
   const [profile, setProfile] = useState(null);
@@ -538,6 +550,18 @@ export default function UserDashboard({ userEmail, currentUser, onLogout }) {
               </span>
             )}
           </button>
+
+          {/* 4. Attendance (GPS + QR Verification) */}
+          <button
+            type="button"
+            className={`emp-nav-item ${activeSection === 'attendance' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('attendance');
+              setMobileMenuOpen(false);
+            }}
+          >
+            <span className="emp-nav-label">Attendance (GPS + QR)</span>
+          </button>
         </nav>
 
         {/* Sidebar Footer with Logout */}
@@ -570,6 +594,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout }) {
               {activeSection === 'personal' && 'Personal Details'}
               {activeSection === 'tasks' && 'Assigned Tasks'}
               {activeSection === 'documents' && 'Assigned Task Documents'}
+              {activeSection === 'attendance' && 'Attendance Verification'}
             </strong>
           </div>
 
@@ -1383,6 +1408,11 @@ export default function UserDashboard({ userEmail, currentUser, onLogout }) {
                 </div>
               )}
             </div>
+          )}
+
+          {/* VIEW 4: EMPLOYEE GPS + QR ATTENDANCE VERIFICATION */}
+          {activeSection === 'attendance' && (
+            <EmployeeAttendanceSection currentUser={currentUser} />
           )}
         </div>
       </main>

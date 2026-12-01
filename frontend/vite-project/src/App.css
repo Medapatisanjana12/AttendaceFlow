@@ -7382,19 +7382,22 @@ tbody tr.admin-task-row .note-bubble {
 }
 
 /* =====================================================
-   EMPLOYEE PROFILE MODAL (OPTIMIZED COMPACT & CONTENT-AWARE LAYOUT)
+   EMPLOYEE PROFILE MODAL (LARGE CENTERED & SCROLLABLE)
 ===================================================== */
 .emp-profile-modal-card {
   background: #FFFFFF;
   border-radius: 14px;
-  width: min(92vw, 1100px);
-  max-height: 82vh;
+  width: 88vw;
+  max-width: 1320px;
+  height: 90vh;
+  max-height: 90vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 20px 40px -10px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.08);
   overflow: hidden;
   animation: modalFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   box-sizing: border-box;
+  margin: auto;
 }
 
 /* 1. Compact Header (Minimal, No Decorative Icons) */
@@ -7505,19 +7508,20 @@ tbody tr.admin-task-row .note-bubble {
 }
 
 .btn-close-profile {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #FFFFFF;
-  width: 32px;
-  height: 32px;
+  padding: 6px 14px;
+  min-height: 32px;
   border-radius: 7px;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: all 0.15s ease;
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .btn-close-profile:hover {
@@ -8234,17 +8238,18 @@ tbody tr.admin-task-row .note-bubble {
 /* 9. Responsive Breakpoints for Employee Profile Modal */
 @media (max-width: 900px) {
   .emp-profile-modal-card {
-    width: 95vw;
-    max-height: 86vh;
+    width: 94vw;
+    height: 92vh;
+    max-height: 92vh;
   }
   .emp-profile-header {
-    padding: 10px 16px;
+    padding: 12px 16px;
   }
   .emp-profile-tabs {
     padding: 0 12px;
   }
   .emp-profile-body {
-    padding: 14px 16px;
+    padding: 16px;
   }
   .emp-info-grid {
     grid-template-columns: 1fr;
@@ -8253,9 +8258,10 @@ tbody tr.admin-task-row .note-bubble {
 
 @media (max-width: 640px) {
   .emp-profile-modal-card {
-    width: 96vw;
-    max-height: 90vh;
-    border-radius: 12px;
+    width: 98vw;
+    height: 95vh;
+    max-height: 95vh;
+    border-radius: 10px;
   }
   .emp-profile-header {
     padding: 10px 14px;
@@ -11047,4 +11053,512 @@ tbody tr.admin-task-row .note-bubble {
   .departments-cards-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* =====================================================
+   GPS + QR OFFICE LOCATION & ATTENDANCE STYLES
+   ===================================================== */
+
+.att-mgmt-top-grid,
+.emp-attendance-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 20px;
+}
+
+.office-saved-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.office-saved-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  font-size: 13px;
+}
+
+.office-saved-grid .meta-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.captured-gps-preview {
+  margin-top: 16px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  border: 1.5px solid #CBD5E1;
+  background: #F8FAFC;
+}
+
+.captured-gps-preview.good {
+  border-color: #86EFAC;
+  background: #F0FDF4;
+}
+
+.captured-gps-preview.coarse {
+  border-color: #FCA5A5;
+  background: #FEF2F2;
+}
+
+.captured-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13.5px;
+}
+
+.gps-acc-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 12px;
+}
+
+.gps-acc-pill.ok {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.gps-acc-pill.bad {
+  background: #FEE2E2;
+  color: #991B1B;
+}
+
+.captured-coords {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #1E293B;
+}
+
+.coarse-warning {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: #991B1B;
+  line-height: 1.5;
+}
+
+.qr-kiosk-display {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.qr-code-img {
+  width: 170px;
+  height: 170px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+}
+
+.qr-meta-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.qr-expiry-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.qr-expiry-pill.live {
+  background: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #A7F3D0;
+}
+
+.qr-expiry-pill.expired {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FCA5A5;
+}
+
+.qr-token-box {
+  margin-top: 10px;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.emp-gps-step-box,
+.emp-qr-step-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+@media (max-width: 768px) {
+  .att-mgmt-top-grid,
+  .emp-attendance-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* =====================================================================
+   EMPLOYEE DIRECTORY ROW-WISE TABLE & LARGE MODAL ENHANCEMENTS
+===================================================================== */
+.directory-table-card {
+  padding: 20px;
+}
+
+.directory-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.directory-controls-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 360px;
+}
+
+.directory-heading-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.directory-count-pill {
+  background: #F1F5F9;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.directory-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.directory-controls-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.directory-dept-select {
+  width: auto;
+  min-width: 170px;
+}
+
+.directory-search-input {
+  min-width: 240px;
+  max-width: 300px;
+}
+
+.directory-add-btn {
+  width: auto;
+  padding: 10px 16px;
+  white-space: nowrap;
+}
+
+.directory-table-scroll {
+  overflow-x: auto;
+  width: 100%;
+}
+
+.directory-table {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: collapse;
+}
+
+.directory-table th,
+.directory-table td {
+  vertical-align: middle;
+  padding: 12px 14px;
+}
+
+.dir-emp-id-badge {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #242052;
+  background: #EEF2FF;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.dir-col-name {
+  max-width: 200px;
+}
+
+.dir-name-primary {
+  font-weight: 700;
+  color: #0F172A;
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-username-sub {
+  font-size: 12px;
+  color: #64748B;
+  margin-top: 2px;
+}
+
+.dir-col-email {
+  max-width: 240px;
+}
+
+.dir-email-primary {
+  font-size: 13px;
+  color: #1E293B;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-email-secondary {
+  font-size: 11.5px;
+  color: #64748B;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-designation-text {
+  display: inline-block;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #334155;
+}
+
+.dir-col-date {
+  white-space: nowrap;
+  font-size: 13px;
+  color: #475569;
+}
+
+.dir-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.btn-tbl-sm.activate {
+  background: #DCFCE7;
+  color: #166534;
+  border-color: #BBF7D0;
+}
+
+.btn-tbl-sm.activate:hover {
+  background: #BBF7D0;
+}
+
+.emp-hrd-source-note {
+  background: #EEF2FF;
+  border: 1px solid #C7D2FE;
+  color: #1E1B4B;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.emp-profile-docs-table {
+  width: 100%;
+  min-width: 780px;
+}
+
+.dept-scope-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.dept-scope-badge {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.dept-scope-badge.dept {
+  background: #F1F5F9;
+  color: #334155;
+}
+
+.dept-scope-badge.task {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
+@media (max-width: 768px) {
+  .directory-controls-right {
+    width: 100%;
+  }
+  .directory-search-input {
+    max-width: none;
+    flex: 1;
+  }
+}
+
+
+/* =====================================================================
+   OFFICE TIMINGS, 6-CARD ATTENDANCE KPIs & HRD INTERN/EXPERIENCED STYLES
+===================================================================== */
+.timings-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.attendance-kpi-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.att-filters-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.att-kpi-card.red {
+  border-top: 4px solid #DC2626;
+}
+
+.emp-category-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.emp-category-badge.intern {
+  background: #DBEAFE;
+  color: #1E40AF;
+}
+
+.emp-category-badge.experienced {
+  background: #EDE9FE;
+  color: #5B21B6;
+}
+
+.hrd-category-fields-wrap {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hrd-category-toggle-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.hrd-cat-toggle-btn {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #334155;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.hrd-cat-toggle-btn.active {
+  background: #242052;
+  color: #FFFFFF;
+  border-color: #242052;
+}
+
+.hrd-subform-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.hrd-subform-box h5 {
+  margin: 0 0 12px 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.hrd-repeat-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.hrd-confidential-notice {
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  color: #9A3412;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  margin-bottom: 12px;
+  line-height: 1.45;
+}
+
+.hrd-large-form-modal {
+  width: min(92vw, 900px) !important;
+  max-height: 90vh;
+  overflow-y: auto;
 }

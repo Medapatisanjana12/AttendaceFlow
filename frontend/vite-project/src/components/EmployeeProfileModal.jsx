@@ -16,6 +16,11 @@ export default function EmployeeProfileModal({
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [assignedTasks, setAssignedTasks] = useState([]);
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const [attendanceVerifications, setAttendanceVerifications] = useState([]);
+  const [categoryProfile, setCategoryProfile] = useState(null);
+  const [loadingProfileSummary, setLoadingProfileSummary] = useState(false);
 
   // Department reassignment state
   const [selectedDeptCode, setSelectedDeptCode] = useState('');
@@ -76,8 +81,26 @@ export default function EmployeeProfileModal({
       setUploadMsg({ type: '', text: '' });
       fetchDocuments();
       fetchAuditLogs();
+      fetchProfileSummary();
     }
   }, [isOpen, employee, initialTab]);
+
+  const fetchProfileSummary = async () => {
+    const targetId = employee?.userId || employee?.id;
+    if (!targetId) return;
+    try {
+      setLoadingProfileSummary(true);
+      const res = await axios.get(`${API_BASE_URL}/admin/employees/${targetId}/profile-summary`);
+      setAssignedTasks(Array.isArray(res.data?.tasks) ? res.data.tasks : []);
+      setAttendanceRecords(Array.isArray(res.data?.attendanceRecords) ? res.data.attendanceRecords : []);
+      setAttendanceVerifications(Array.isArray(res.data?.verifications) ? res.data.verifications : []);
+      setCategoryProfile(res.data?.categoryProfile || null);
+    } catch (err) {
+      console.error('Failed to load employee tasks and attendance:', err);
+    } finally {
+      setLoadingProfileSummary(false);
+    }
+  };
 
   const handleUpdateDepartment = async () => {
     if (!selectedDeptCode || (!employee?.userId && !employee?.id)) return;
@@ -367,6 +390,35 @@ export default function EmployeeProfileModal({
 
   const employeeCode = employee.employeeCode || `EMP-${empId}`;
 
+  const empCategory = categoryProfile?.employeeCategory || employee.employeeCategory || 'EXPERIENCED';
+  const isIntern = empCategory === 'INTERN';
+  const personalExtra = categoryProfile?.personalDetails || {};
+  const internDetails = categoryProfile?.internDetails || {};
+  const prevCompanies = categoryProfile?.previousCompanies || [];
+  const profRefs = categoryProfile?.professionalReferences || [];
+
+  const profileTabs = isIntern
+    ? [
+        { id: 'personal', label: 'Personal Details' },
+        { id: 'parents', label: 'Parent Contacts' },
+        { id: 'college', label: 'College Info' },
+        { id: 'employment', label: 'Internship Info' },
+        { id: 'documents', label: 'Employee Documents', count: documents.length },
+        { id: 'tasks', label: 'Assigned Tasks', count: assignedTasks.length },
+        { id: 'attendance', label: 'Attendance', count: attendanceRecords.length },
+        { id: 'audit', label: 'Activity History', count: auditLogs.length },
+      ]
+    : [
+        { id: 'personal', label: 'Personal Details' },
+        { id: 'employment', label: 'Employment Details' },
+        { id: 'prevCompany', label: 'Previous Companies', count: prevCompanies.length },
+        { id: 'references', label: 'Professional References', count: profRefs.length },
+        { id: 'documents', label: 'Employee Documents', count: documents.length },
+        { id: 'tasks', label: 'Assigned Tasks', count: assignedTasks.length },
+        { id: 'attendance', label: 'Attendance', count: attendanceRecords.length },
+        { id: 'audit', label: 'Activity History', count: auditLogs.length },
+      ];
+
   return (
     <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
       <div className="emp-profile-modal-card" onClick={(e) => e.stopPropagation()}>
@@ -386,6 +438,9 @@ export default function EmployeeProfileModal({
             <div className="emp-header-titles">
               <div className="emp-name-badge-row">
                 <h2 className="emp-header-name">{employee.name}</h2>
+                <span className={`emp-category-badge ${isIntern ? 'intern' : 'experienced'}`}>
+                  {isIntern ? 'Intern' : 'Experienced'}
+                </span>
                 <span className={`emp-status-badge ${(employee.accountStatus || 'Active').toLowerCase()}`}>
                   {employee.accountStatus || 'Active'}
                 </span>
@@ -415,15 +470,9 @@ export default function EmployeeProfileModal({
           </button>
         </div>
 
-        {/* 2. TAB NAVIGATION (CLEAN TEXT-ONLY LABELS) */}
+        {/* 2. STICKY TAB NAVIGATION (CATEGORY-AWARE, CLEAN TEXT) */}
         <div className="emp-profile-tabs">
-          {[
-            { id: 'personal', label: 'Personal Information' },
-            { id: 'employment', label: 'Employment Details' },
-            { id: 'account', label: 'Account & Credentials' },
-            { id: 'documents', label: 'Documents', count: documents.length },
-            { id: 'audit', label: 'Activity History', count: auditLogs.length },
-          ].map((tab) => (
+          {profileTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -440,7 +489,7 @@ export default function EmployeeProfileModal({
           ))}
         </div>
 
-        {/* 3. CONTENT CONTAINER (CONTENT-AWARE COMPACT HEIGHT) */}
+        {/* 3. INDEPENDENTLY SCROLLABLE BODY */}
         <div className="emp-profile-body">
           {/* Action Alert Banner */}
           {actionMsg.text && (
@@ -449,13 +498,22 @@ export default function EmployeeProfileModal({
             </div>
           )}
 
-          {/* TAB 1: PERSONAL INFORMATION */}
+          {/* TAB 1: PERSONAL DETAILS */}
           {activeTab === 'personal' && (
             <div className="emp-tab-pane">
               <div className="emp-info-grid">
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Full Legal Name</span>
                   <div className="emp-info-card-value">{employee.name}</div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Employee Category</span>
+                  <div className="emp-info-card-value">
+                    <span className={`emp-category-badge ${isIntern ? 'intern' : 'experienced'}`}>
+                      {isIntern ? 'Intern Employee' : 'Experienced Employee'}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="emp-info-card">
@@ -473,23 +531,241 @@ export default function EmployeeProfileModal({
                 </div>
 
                 <div className="emp-info-card">
+                  <span className="emp-info-card-label">Date of Birth</span>
+                  <div className="emp-info-card-value">
+                    {personalExtra.dateOfBirth ? formatDate(personalExtra.dateOfBirth) : '— Not provided —'}
+                  </div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Gender</span>
+                  <div className="emp-info-card-value">
+                    {personalExtra.gender || '— Not provided —'}
+                  </div>
+                </div>
+
+                <div className="emp-info-card">
                   <span className="emp-info-card-label">Date of Joining</span>
                   <div className="emp-info-card-value">
                     {formatDate(employee.joiningDate) || '—'}
+                  </div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Residential Address</span>
+                  <div className="emp-info-card-value">
+                    {personalExtra.residentialAddress || '— Not provided —'}
+                  </div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">System Username</span>
+                  <div className="emp-info-card-value font-mono">
+                    @{employee.username || (employee.name || '').toLowerCase().replace(/\s+/g, '')}
+                  </div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Account Status</span>
+                  <div className="emp-info-card-value">
+                    <span className={`emp-status-badge ${(employee.accountStatus || 'Active').toLowerCase().replace(/\s+/g, '-')}`}>
+                      {employee.accountStatus || 'Active'}
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 2: EMPLOYMENT INFORMATION */}
-          {activeTab === 'employment' && (
+          {/* INTERN ONLY TAB: PARENT CONTACT DETAILS */}
+          {isIntern && activeTab === 'parents' && (
+            <div className="emp-tab-pane">
+              <div className="hrd-confidential-notice">
+                Restricted HRD Record: Parent emergency contacts are visible strictly to authorized Admin / HR staff.
+              </div>
+              <div className="emp-info-grid">
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Father's Name</span>
+                  <div className="emp-info-card-value">{internDetails.fatherName || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Father's Contact Number</span>
+                  <div className="emp-info-card-value font-mono">{internDetails.fatherContact || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Father's Email Address</span>
+                  <div className="emp-info-card-value">{internDetails.fatherEmail || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Mother's Name</span>
+                  <div className="emp-info-card-value">{internDetails.motherName || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Mother's Contact Number</span>
+                  <div className="emp-info-card-value font-mono">{internDetails.motherContact || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Mother's Email Address</span>
+                  <div className="emp-info-card-value">{internDetails.motherEmail || '— Not provided —'}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* INTERN ONLY TAB: COLLEGE INFORMATION */}
+          {isIntern && activeTab === 'college' && (
+            <div className="emp-tab-pane">
+              <div className="emp-info-grid">
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">College Name</span>
+                  <div className="emp-info-card-value">{internDetails.collegeName || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">University Name</span>
+                  <div className="emp-info-card-value">{internDetails.universityName || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Degree / Course</span>
+                  <div className="emp-info-card-value">{internDetails.course || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Specialization / Department</span>
+                  <div className="emp-info-card-value">{internDetails.specialization || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Current Academic Year</span>
+                  <div className="emp-info-card-value">{internDetails.academicYear || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Graduation Year</span>
+                  <div className="emp-info-card-value">{internDetails.graduationYear || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">College Address</span>
+                  <div className="emp-info-card-value">{internDetails.collegeAddress || '— Not provided —'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">College Contact Information</span>
+                  <div className="emp-info-card-value">{internDetails.collegeContact || '— Not provided —'}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* EXPERIENCED ONLY TAB: PREVIOUS COMPANIES */}
+          {!isIntern && activeTab === 'prevCompany' && (
+            <div className="emp-tab-pane">
+              {prevCompanies.length === 0 ? (
+                <div className="docs-empty-state">
+                  <h4>No Previous Company Records on File</h4>
+                  <p>Admin / HR can add one or more prior employment records under Departments → HRD → Experienced Employees.</p>
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table className="formal-table">
+                    <thead>
+                      <tr>
+                        <th>Company Name</th>
+                        <th>Location</th>
+                        <th>Designation</th>
+                        <th>Department</th>
+                        <th>Employment Period</th>
+                        <th>Reason for Leaving</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {prevCompanies.map((c) => (
+                        <tr key={c.id}>
+                          <td><strong>{c.companyName}</strong></td>
+                          <td>{c.companyLocation || '—'}</td>
+                          <td>{c.designation}</td>
+                          <td>{c.department || '—'}</td>
+                          <td>
+                            {c.employmentStartDate || '—'} to {c.employmentEndDate || 'Present'}
+                          </td>
+                          <td>{c.reasonForLeaving || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* EXPERIENCED ONLY TAB: CONFIDENTIAL PROFESSIONAL REFERENCES */}
+          {!isIntern && activeTab === 'references' && (
+            <div className="emp-tab-pane">
+              <div className="hrd-confidential-notice">
+                Confidential Reference Records: Contact details below are restricted solely to HR / Admin and may only be contacted in accordance with company reference-checking policy and employee consent.
+              </div>
+              {profRefs.length === 0 ? (
+                <div className="docs-empty-state">
+                  <h4>No Professional References Recorded Yet</h4>
+                  <p>Add two previous colleague references under Departments → HRD → Experienced Employees.</p>
+                </div>
+              ) : (
+                <div className="emp-info-grid">
+                  {profRefs.map((r, idx) => (
+                    <div key={r.id || idx} className="emp-info-card">
+                      <span className="emp-info-card-label">Professional Reference #{r.referenceIndex || idx + 1}</span>
+                      <div className="emp-info-card-value" style={{ marginBottom: '6px' }}>
+                        <strong>{r.referenceName}</strong> — {r.designation}
+                      </div>
+                      <div style={{ fontSize: '13px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div>Company: <strong>{r.companyName}</strong></div>
+                        <div>Relationship: {r.relationship || 'Colleague'}</div>
+                        <div>Contact: <strong style={{ fontFamily: 'monospace' }}>{r.contactNumber}</strong></div>
+                        <div>Official Email: <strong>{r.officialEmail}</strong></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2 (OR INTERNSHIP INFO FOR INTERNS): EMPLOYMENT DETAILS & ACCOUNT CREDENTIALS */}
+          {activeTab === 'employment' && isIntern && (
+            <div className="emp-tab-pane">
+              <div className="emp-info-grid">
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Internship Start Date</span>
+                  <div className="emp-info-card-value">{internDetails.internshipStartDate ? formatDate(internDetails.internshipStartDate) : '—'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Internship End Date</span>
+                  <div className="emp-info-card-value">{internDetails.internshipEndDate ? formatDate(internDetails.internshipEndDate) : 'Ongoing'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Internship Role</span>
+                  <div className="emp-info-card-value">{internDetails.internshipRole || employee.position || 'Intern'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Internship Status</span>
+                  <div className="emp-info-card-value">
+                    <span className="emp-status-badge active">{internDetails.internshipStatus || 'Active'}</span>
+                  </div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Assigned Department</span>
+                  <div className="emp-info-card-value">{internDetails.assignedDepartment || employee.department || 'IT'}</div>
+                </div>
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Reporting Manager</span>
+                  <div className="emp-info-card-value">{internDetails.reportingManager || personalExtra.reportingManager || '— Not assigned —'}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'employment' && !isIntern && (
             <div className="emp-tab-pane">
               <div className="emp-info-grid">
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Employee ID</span>
                   <div className="emp-info-card-value" style={{ fontFamily: 'monospace', fontWeight: '700' }}>{employeeCode}</div>
-                  <span className="emp-info-card-helper">Supabase Storage Folder: {employeeCode}/</span>
+                  <span className="emp-info-card-helper">HRD Document Folder: employee-documents/{employeeCode}/</span>
                 </div>
 
                 <div className="emp-info-card">
@@ -512,6 +788,7 @@ export default function EmployeeProfileModal({
                         : [
                             { code: 'IT', name: 'Information Technology' },
                             { code: 'HRD', name: 'Human Resource Development' },
+                            { code: 'Finance', name: 'Finance & Accounts' },
                             { code: 'Marketing', name: 'Marketing & Growth' },
                           ]
                       ).map((d) => (
@@ -581,36 +858,19 @@ export default function EmployeeProfileModal({
             </div>
           )}
 
-          {/* TAB 3: ACCOUNT & CREDENTIALS */}
-          {activeTab === 'account' && (
-            <div className="emp-tab-pane">
-              <div className="emp-info-grid">
-                <div className="emp-info-card">
-                  <span className="emp-info-card-label">System Username / ID</span>
-                  <div className="emp-info-card-value font-mono">@{employee.username || (employee.name || '').toLowerCase().replace(/\s+/g, '')}</div>
-                </div>
-
-                <div className="emp-info-card">
-                  <span className="emp-info-card-label">Account Status</span>
-                  <div className="emp-info-card-value">
-                    <span className={`emp-status-badge ${(employee.accountStatus || 'Active').toLowerCase()}`}>
-                      {employee.accountStatus || 'Active'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Account Activation & Brevo Email Status Card */}
-              <div className="account-actions-card" style={{ marginBottom: '20px' }}>
+          {/* Account Activation & Access Management preserved for both Intern and Experienced on Employment/Internship tab */}
+          {activeTab === 'employment' && (
+            <div className="emp-tab-pane" style={{ marginTop: '14px' }}>
+              <div className="account-actions-card">
                 <div className="account-actions-header">
                   <div>
                     <h4>Account Activation & Brevo Email Delivery</h4>
-                    <p>Track transactional onboarding email status and send updated activation links.</p>
+                    <p>Track transactional onboarding email status and resend activation links to personal email.</p>
                   </div>
                 </div>
 
-                <div style={{ padding: '16px 20px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', margin: '14px 0' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '13px' }}>
+                <div style={{ padding: '14px 18px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', margin: '12px 0' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '13px' }}>
                     <div>
                       <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Recipient Personal Email:</span>
                       <span style={{ color: '#0F172A', fontWeight: '600' }}>{employee.personalEmail || employee.email}</span>
@@ -636,7 +896,7 @@ export default function EmployeeProfileModal({
                   </div>
                 </div>
 
-                <div className="account-actions-buttons">
+                <div className="account-actions-buttons" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-primary"
@@ -646,19 +906,6 @@ export default function EmployeeProfileModal({
                   >
                     {resendingEmail ? 'Sending Activation Mail...' : 'Resend Activation Email'}
                   </button>
-                </div>
-              </div>
-
-              {/* Action Controls Card (Clean Minimal Layout) */}
-              <div className="account-actions-card">
-                <div className="account-actions-header">
-                  <div>
-                    <h4>Account Access Management</h4>
-                    <p>Modify employee system login access.</p>
-                  </div>
-                </div>
-                
-                <div className="account-actions-buttons">
                   <button
                     type="button"
                     className={`btn-toggle-account ${employee.accountStatus === 'Deactivated' ? 'btn-activate' : 'btn-deactivate'}`}
@@ -676,9 +923,13 @@ export default function EmployeeProfileModal({
             </div>
           )}
 
-          {/* TAB 4: EMPLOYEE DOCUMENTS */}
+          {/* TAB 3: EMPLOYEE DOCUMENTS (SINGLE SOURCE OF TRUTH FROM HRD FOLDER) */}
           {activeTab === 'documents' && (
             <div className="emp-tab-pane">
+              <div className="emp-hrd-source-note">
+                Showing confidential records stored in HRD Employee Documents (`employee-documents/{employeeCode}/`) without creating duplicate files.
+              </div>
+
               <div className="docs-tab-header">
                 <div className="docs-category-filter-pills">
                   {[
@@ -706,134 +957,302 @@ export default function EmployeeProfileModal({
                   className="btn-upload-doc-modal"
                   onClick={() => setShowUploadModal(true)}
                 >
-                  + Upload Document
+                  + Upload to HRD Folder
                 </button>
               </div>
 
-              {/* Documents View */}
               {loadingDocs ? (
                 <div className="docs-loading-state">
                   <div className="loader-sm" />
-                  <span>Loading cloud documents...</span>
+                  <span>Loading HRD employee documents...</span>
                 </div>
               ) : filteredDocs.length === 0 ? (
                 <div className="docs-empty-state">
                   <h4>No documents uploaded in this category</h4>
-                  <p>Store encrypted identification, employment contracts, and credentials in secure cloud storage.</p>
+                  <p>Documents uploaded here are stored once in the employee&apos;s HRD repository (`employee-documents/{employeeCode}/`) and shared with HRD Compliance.</p>
                   <button
                     type="button"
                     className="btn-upload-doc-modal"
                     onClick={() => setShowUploadModal(true)}
                   >
-                    + Upload First Document
+                    + Upload Document to HRD
                   </button>
                 </div>
               ) : (
-                <div className="docs-list-grid">
-                  {filteredDocs.map((doc) => {
-                    const badge = getFileTypeBadge(doc.fileType, doc.originalFileName);
-                    const isShared = doc.visibility === 'Shared_With_Employee';
-                    const fileId = doc.id || doc.documentId;
-                    const previewUrl = `${API_BASE_URL}/admin/employee-documents/file/${fileId}`;
-                    const downloadUrl = `${API_BASE_URL}/admin/employee-documents/file/${fileId}?download=true`;
+                <div className="table-responsive">
+                  <table className="formal-table emp-profile-docs-table">
+                    <thead>
+                      <tr>
+                        <th>Document Name</th>
+                        <th>Document Category</th>
+                        <th>File Type</th>
+                        <th>Upload Date</th>
+                        <th>Uploaded By</th>
+                        <th>Visibility</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDocs.map((doc) => {
+                        const badge = getFileTypeBadge(doc.fileType, doc.originalFileName);
+                        const isShared = doc.visibility === 'Shared_With_Employee';
+                        const fileId = doc.id || doc.documentId;
 
-                    return (
-                      <div key={fileId} className="employee-doc-card">
-                        <div>
-                          <div className="doc-card-top">
-                            <span
-                              className="doc-type-icon-pill"
-                              style={{
-                                backgroundColor: badge.color ? `${badge.color}15` : '#F1F5F9',
-                                color: badge.color || '#475569',
-                              }}
-                            >
-                              {badge.text}
-                            </span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <span style={{ fontSize: '11px', color: '#059669', background: '#ECFDF5', padding: '2px 6px', borderRadius: '4px', fontWeight: '600' }}>
-                                Supabase
+                        return (
+                          <tr key={fileId}>
+                            <td>
+                              <div style={{ fontWeight: '600', color: '#0F172A' }} title={doc.originalFileName || doc.documentName}>
+                                {doc.originalFileName || doc.documentName}
+                              </div>
+                              <div style={{ fontSize: '11.5px', color: '#64748B' }}>
+                                {doc.documentType || 'Document'} • {formatFileSize(doc.fileSize)}
+                              </div>
+                            </td>
+                            <td>
+                              <span className="dept-doc-cat-badge">{doc.category}</span>
+                            </td>
+                            <td>
+                              <span
+                                className="doc-type-icon-pill"
+                                style={{
+                                  backgroundColor: badge.color ? `${badge.color}15` : '#F1F5F9',
+                                  color: badge.color || '#475569',
+                                }}
+                              >
+                                {badge.text}
                               </span>
+                            </td>
+                            <td>{formatDate(doc.uploadedDate)}</td>
+                            <td>{doc.uploadedBy || 'Admin'}</td>
+                            <td>
                               <span className={`doc-visibility-tag ${isShared ? 'shared' : 'private'}`}>
                                 {isShared ? 'Shared' : 'Admin Only'}
                               </span>
-                            </div>
-                          </div>
-
-                          <div className="doc-card-body">
-                            <h4 className="doc-name" title={doc.originalFileName || doc.documentName}>
-                              {doc.originalFileName || doc.documentName}
-                            </h4>
-                            <div className="doc-tags-row">
-                              <span className="doc-subtype-tag">{doc.documentType || 'Document'}</span>
-                              <span className="doc-category-tag">{doc.category}</span>
-                            </div>
-                            {doc.description && <p className="doc-desc">{doc.description}</p>}
-
-                            <div className="doc-meta-row">
-                              <span>{formatFileSize(doc.fileSize)}</span>
-                              <span>•</span>
-                              <span>{formatDate(doc.uploadedDate)}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="doc-card-actions">
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewDocument(doc)}
-                            className="btn-doc-preview"
-                            title="Preview Document with Signed URL"
-                          >
-                            Preview
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadDocument(doc)}
-                            className="btn-doc-download"
-                            title="Download Document with Signed URL"
-                          >
-                            Download
-                          </button>
-
-                          <button
-                            type="button"
-                            className="btn-doc-replace"
-                            onClick={() => handleTriggerReplace(doc)}
-                            disabled={isReplacing}
-                            title="Replace with updated file"
-                          >
-                            Replace
-                          </button>
-
-                          <button
-                            type="button"
-                            className="btn-doc-toggle-vis"
-                            onClick={() => handleToggleVisibility(doc)}
-                            title={isShared ? 'Make private to Admin only' : 'Share with Employee'}
-                          >
-                            {isShared ? 'Make Private' : 'Share'}
-                          </button>
-
-                          <button
-                            type="button"
-                            className="btn-doc-delete"
-                            onClick={() => handleDeleteDocument(doc)}
-                            title="Delete Document"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewDocument(doc)}
+                                  className="btn-tbl-sm primary"
+                                  title="Preview Document via Signed URL"
+                                >
+                                  Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadDocument(doc)}
+                                  className="btn-tbl-sm"
+                                  title="Download Document via Signed URL"
+                                >
+                                  Download
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTriggerReplace(doc)}
+                                  className="btn-tbl-sm"
+                                  disabled={isReplacing}
+                                >
+                                  Replace
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleVisibility(doc)}
+                                  className="btn-tbl-sm"
+                                >
+                                  {isShared ? 'Make Private' : 'Share'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDocument(doc)}
+                                  className="btn-tbl-sm danger"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 5: ACTIVITY & AUDIT HISTORY */}
+          {/* TAB 4: ASSIGNED TASKS */}
+          {activeTab === 'tasks' && (
+            <div className="emp-tab-pane">
+              {loadingProfileSummary ? (
+                <div className="docs-loading-state">
+                  <div className="loader-sm" />
+                  <span>Loading assigned tasks...</span>
+                </div>
+              ) : assignedTasks.length === 0 ? (
+                <div className="docs-empty-state">
+                  <h4>No tasks assigned to {employee.name}</h4>
+                  <p>Tasks assigned from the Task Allocation Center will appear here with deliverables and status.</p>
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table className="formal-table">
+                    <thead>
+                      <tr>
+                        <th>Task & Instructions</th>
+                        <th>Department</th>
+                        <th>Status</th>
+                        <th>Assigned Time</th>
+                        <th>Deadline</th>
+                        <th>Submitted Time</th>
+                        <th>Attachments / Work</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {assignedTasks.map((t) => (
+                        <tr key={t.id}>
+                          <td style={{ maxWidth: '300px' }}>
+                            <div style={{ fontWeight: '600', color: '#0F172A' }}>{t.title}</div>
+                            {t.description && (
+                              <div style={{ fontSize: '12px', color: '#64748B', marginTop: '3px' }}>{t.description}</div>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`dept-badge ${(t.department || employee.department || 'IT').toLowerCase()}`}>
+                              {t.department || employee.department || 'IT'}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`emp-status-badge ${(t.status || 'Pending').toLowerCase().replace(/\s+/g, '-')}`}>
+                              {t.status || 'Pending'}
+                            </span>
+                          </td>
+                          <td>{t.createdAt ? formatDate(t.createdAt) : '—'}</td>
+                          <td>{t.deadline ? formatDate(t.deadline) : 'No deadline'}</td>
+                          <td>{t.completedAt ? formatDate(t.completedAt) : 'Pending'}</td>
+                          <td>
+                            {Array.isArray(t.attachments) && t.attachments.length > 0 ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                {t.attachments.map((att) => (
+                                  <a
+                                    key={att.attachmentId || att.id}
+                                    href={`${API_BASE_URL}/attachments/download/${att.attachmentId || att.id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="emp-resume-link"
+                                    style={{ fontSize: '12px' }}
+                                  >
+                                    {att.originalFileName || att.fileName}
+                                  </a>
+                                ))}
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: '12px', color: '#94A3B8' }}>None</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: ATTENDANCE (GPS + QR RECORDS & VERIFICATION AUDIT) */}
+          {activeTab === 'attendance' && (
+            <div className="emp-tab-pane">
+              {loadingProfileSummary ? (
+                <div className="docs-loading-state">
+                  <div className="loader-sm" />
+                  <span>Loading attendance logs...</span>
+                </div>
+              ) : attendanceRecords.length === 0 && attendanceVerifications.length === 0 ? (
+                <div className="docs-empty-state">
+                  <h4>No attendance records yet</h4>
+                  <p>GPS + Rotating QR Check-In and Check-Out logs for {employee.name} will appear here.</p>
+                </div>
+              ) : (
+                <>
+                  <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#0F172A' }}>
+                    Daily Attendance Records ({attendanceRecords.length})
+                  </h4>
+                  <div className="table-responsive" style={{ marginBottom: '20px' }}>
+                    <table className="formal-table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Status</th>
+                          <th>Check-In Time</th>
+                          <th>Check-In Distance</th>
+                          <th>Check-Out Time</th>
+                          <th>Check-Out Distance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attendanceRecords.map((rec) => (
+                          <tr key={rec.id}>
+                            <td style={{ fontWeight: '600' }}>{rec.attendanceDate}</td>
+                            <td>
+                              <span className={`emp-status-badge ${(rec.status || '').toLowerCase().replace(/\s+/g, '-')}`}>
+                                {rec.status}
+                              </span>
+                            </td>
+                            <td>{rec.checkInAt ? new Date(rec.checkInAt).toLocaleString() : '—'}</td>
+                            <td>{rec.checkInDistanceMeters !== null && rec.checkInDistanceMeters !== '' ? `${rec.checkInDistanceMeters} m` : '—'}</td>
+                            <td>{rec.checkOutAt ? new Date(rec.checkOutAt).toLocaleString() : '—'}</td>
+                            <td>{rec.checkOutDistanceMeters !== null && rec.checkOutDistanceMeters !== '' ? `${rec.checkOutDistanceMeters} m` : '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {attendanceVerifications.length > 0 && (
+                    <>
+                      <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#0F172A' }}>
+                        Verification Attempts ({attendanceVerifications.length})
+                      </h4>
+                      <div className="table-responsive">
+                        <table className="formal-table">
+                          <thead>
+                            <tr>
+                              <th>Timestamp</th>
+                              <th>Event</th>
+                              <th>Status</th>
+                              <th>Distance</th>
+                              <th>GPS Accuracy</th>
+                              <th>QR Check</th>
+                              <th>Notes</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {attendanceVerifications.map((v) => (
+                              <tr key={v.id}>
+                                <td>{v.verifiedAt ? new Date(v.verifiedAt).toLocaleString() : '—'}</td>
+                                <td>{v.eventType}</td>
+                                <td>
+                                  <span className={`emp-status-badge ${v.verificationStatus === 'VERIFIED' ? 'active' : 'deactivated'}`}>
+                                    {v.verificationStatus}
+                                  </span>
+                                </td>
+                                <td>{v.distanceFromOfficeMeters !== null ? `${v.distanceFromOfficeMeters} m` : '—'}</td>
+                                <td>{v.gpsAccuracyMeters} m</td>
+                                <td>{v.qrVerified ? 'Valid' : 'Invalid'}</td>
+                                <td style={{ fontSize: '12px', color: '#64748B' }}>{v.failureReason || 'Verified'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB 6: ACTIVITY & AUDIT HISTORY */}
           {activeTab === 'audit' && (
             <div className="emp-tab-pane">
               <div className="audit-timeline-container">
