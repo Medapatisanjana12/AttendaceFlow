@@ -10928,6 +10928,23 @@ tbody tr.admin-task-row .note-bubble {
   border-color: #FCA5A5;
 }
 
+.btn-tbl-sm.danger:hover:not(:disabled) {
+  background: #FEE2E2;
+  border-color: #F87171;
+}
+
+.btn-tbl-sm.delete {
+  background: #FFF1F2;
+  color: #991B1B;
+  border-color: #FECDD3;
+}
+
+.btn-tbl-sm.delete:hover:not(:disabled) {
+  background: #DC2626;
+  color: #FFFFFF;
+  border-color: #DC2626;
+}
+
 .hrd-hub-header {
   display: flex;
   justify-content: space-between;

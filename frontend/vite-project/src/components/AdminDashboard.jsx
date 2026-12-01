@@ -52,6 +52,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('All'); // 'All' | 'IT' | 'HRD' | 'Finance' | 'Marketing' | custom code
   const [allocationDept, setAllocationDept] = useState('All');
+  const [deletingEmpId, setDeletingEmpId] = useState(null);
 
   // Employee Profile & Document Modal State
   const [selectedEmpForProfile, setSelectedEmpForProfile] = useState(null);
@@ -548,6 +549,36 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       fetchUserModules();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to update employee status.');
+    }
+  };
+
+  const handleDeleteEmployee = async (emp) => {
+    const empId = emp.userId || emp.id;
+    const empCode = emp.employeeCode || `EMP-${empId}`;
+    const confirmed = window.confirm(
+      `Permanently delete employee "${emp.name}" (${empCode})?\n\nThis will remove their account, HRD profile, attendance records, and uploaded documents. This action cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    try {
+      setDeletingEmpId(empId);
+      const res = await axios.delete(`${API_BASE_URL}/admin/employees/${empId}`);
+      if (selectedEmpForProfile && String(selectedEmpForProfile.userId || selectedEmpForProfile.id) === String(empId)) {
+        setSelectedEmpForProfile(null);
+      }
+      if (String(documentsViewSelectedEmpId) === String(empId)) {
+        setDocumentsViewSelectedEmpId('');
+      }
+      await fetchUserModules();
+      fetchDepartments();
+      fetchAttendanceLogs();
+      if (res.data?.message) {
+        alert(res.data.message);
+      }
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to delete employee.');
+    } finally {
+      setDeletingEmpId(null);
     }
   };
 
@@ -1434,6 +1465,15 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                                         {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
                                       </button>
                                     )}
+                                    <button
+                                      type="button"
+                                      className="btn-tbl-sm delete"
+                                      onClick={() => handleDeleteEmployee(m)}
+                                      disabled={deletingEmpId === (m.userId || m.id)}
+                                      title={`Permanently delete ${m.name}`}
+                                    >
+                                      {deletingEmpId === (m.userId || m.id) ? 'Deleting...' : 'Delete'}
+                                    </button>
                                   </div>
                                 </td>
                               </tr>

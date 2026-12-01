@@ -1305,6 +1305,97 @@ async function updateUser(userId, updates = {}) {
   });
 }
 
+/**
+ * Permanently removes a non-admin employee and related HRD, document, and attendance records from Excel.
+ */
+async function deleteUserAndRelatedRecords(userId) {
+  if (!userId) throw new Error('Employee ID is required.');
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+
+    const userSheet = workbook.getWorksheet('Users');
+    if (!userSheet) throw new Error('Users sheet not found.');
+
+    const cleanId = String(userId).trim();
+    let userRowIdx = null;
+    let deletedUser = null;
+
+    userSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || userRowIdx) return;
+      if (getCellValueString(row.getCell(1)) === cleanId) {
+        userRowIdx = rowNumber;
+        deletedUser = {
+          id: cleanId,
+          name: getCellValueString(row.getCell(2)),
+          email: getCellValueString(row.getCell(3)),
+          role: getCellValueString(row.getCell(5)),
+          username: getCellValueString(row.getCell(6)),
+          department: getCellValueString(row.getCell(7)),
+        };
+      }
+    });
+
+    if (!deletedUser) {
+      return null;
+    }
+    if (String(deletedUser.role || '').toLowerCase() === 'admin') {
+      throw new Error('Administrator accounts cannot be deleted.');
+    }
+
+    userSheet.spliceRows(userRowIdx, 1);
+
+    const deletedDocuments = [];
+    const empDocsSheet = workbook.getWorksheet('EmployeeDocuments');
+    if (empDocsSheet) {
+      const docRowsToDelete = [];
+      empDocsSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        if (getCellValueString(row.getCell(2)) === cleanId) {
+          deletedDocuments.push({
+            id: getCellValueString(row.getCell(1)),
+            employeeId: cleanId,
+            googleDriveFileId: getCellValueString(row.getCell(10)),
+            cloudStoragePath: getCellValueString(row.getCell(12)),
+          });
+          docRowsToDelete.push(rowNumber);
+        }
+      });
+      for (let i = docRowsToDelete.length - 1; i >= 0; i--) {
+        empDocsSheet.spliceRows(docRowsToDelete[i], 1);
+      }
+    }
+
+    const deleteMatchingRows = (sheetName, colIdx) => {
+      const ws = workbook.getWorksheet(sheetName);
+      if (!ws) return;
+      const toDel = [];
+      ws.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        if (getCellValueString(row.getCell(colIdx)) === cleanId) {
+          toDel.push(rowNumber);
+        }
+      });
+      for (let i = toDel.length - 1; i >= 0; i--) {
+        ws.spliceRows(toDel[i], 1);
+      }
+    };
+
+    deleteMatchingRows('EmployeeProfiles', 1);
+    deleteMatchingRows('InternDetails', 1);
+    deleteMatchingRows('PreviousEmployment', 2);
+    deleteMatchingRows('ProfessionalReferences', 2);
+    deleteMatchingRows('AttendanceRecords', 2);
+    deleteMatchingRows('AttendanceVerifications', 3);
+
+    await syncUserProgressSheet(workbook);
+    await safeWriteFile(workbook);
+
+    return { deletedUser, deletedDocuments };
+  });
+}
+
 async function registerUser({
   name,
   username,
@@ -4623,6 +4714,7 @@ module.exports = {
   findUserById,
   findUserByActivationToken,
   updateUser,
+  deleteUserAndRelatedRecords,
   registerUser,
   updateAdminCredentials,
   getAllTasks,

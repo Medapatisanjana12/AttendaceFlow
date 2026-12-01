@@ -24,6 +24,7 @@ const {
   findUserById,
   findUserByActivationToken,
   updateUser,
+  deleteUserAndRelatedRecords,
   registerUser,
   updateAdminCredentials,
   getAllTasks,
@@ -1797,6 +1798,73 @@ app.patch('/api/admin/employees/:id/status', async (req, res) => {
   } catch (err) {
     console.error('Error updating status:', err);
     res.status(500).json({ error: err.message || 'Failed to update employee status' });
+  }
+});
+
+// DELETE /api/admin/employees/:id (Admin only - permanently remove employee & linked records)
+app.delete('/api/admin/employees/:id', requireAdmin, async (req, res) => {
+  try {
+    const cleanId = String(req.params.id || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Employee ID is required.' });
+    }
+    if (String(req.user?.id || '') === cleanId) {
+      return res.status(400).json({ error: 'You cannot delete your own active administrator account.' });
+    }
+
+    const removal = await deleteUserAndRelatedRecords(cleanId);
+    if (!removal) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+
+    const { deletedUser, deletedDocuments } = removal;
+
+    // Best-effort cleanup of stored employee documents from Supabase / local fallback
+    for (const doc of deletedDocuments) {
+      await supabaseStorageService.deleteEmployeeDocument(doc).catch(() => null);
+    }
+
+    // Best-effort cleanup in Supabase PostgreSQL tables if configured
+    const client = supabaseClientManager.getClient();
+    if (client) {
+      for (const [table, col] of [
+        ['attendance_verifications', 'employee_id'],
+        ['attendance_records', 'employee_id'],
+        ['professional_references', 'employee_id'],
+        ['previous_employment', 'employee_id'],
+        ['intern_details', 'employee_id'],
+        ['employee_profiles', 'employee_id'],
+        ['employee_documents', 'employee_id'],
+        ['users', 'id'],
+      ]) {
+        try {
+          await client.from(table).delete().eq(col, cleanId);
+        } catch (_) {}
+      }
+    }
+
+    await addDocumentAuditLog({
+      employeeId: cleanId,
+      action: 'EMPLOYEE_DELETED',
+      performedBy: req.user.name || req.user.email || 'Admin',
+      performedRole: 'admin',
+      details: `Permanently deleted employee "${deletedUser.name}" (${deletedUser.email || deletedUser.username || cleanId}) from ${deletedUser.department || 'Unassigned'} department along with ${deletedDocuments.length} linked document(s).`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('user_modules_updated');
+    io.to('admins').emit('departments_updated');
+    io.to('admins').emit('attendance_updated', { employeeDeleted: cleanId });
+
+    res.json({
+      success: true,
+      message: `Employee "${deletedUser.name}" has been deleted.`,
+      deletedEmployeeId: cleanId,
+    });
+  } catch (err) {
+    console.error('Error deleting employee:', err);
+    const statusCode = /cannot be deleted/i.test(err.message || '') ? 403 : 500;
+    res.status(statusCode).json({ error: err.message || 'Failed to delete employee' });
   }
 });
 
