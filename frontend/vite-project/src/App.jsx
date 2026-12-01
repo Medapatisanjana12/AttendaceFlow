@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import axios from 'axios';
 import AdminDashboard from './components/AdminDashboard';
 import UserDashboard from './components/UserDashboard';
 import LandingPage from './components/LandingPage';
 import AuthModal from './components/AuthModal';
+import AccountActivationModal from './components/AccountActivationModal';
 import './App.css';
 
 export default function App() {
@@ -11,6 +13,24 @@ export default function App() {
   const [authModalPortal, setAuthModalPortal] = useState('user');
   const [adminOnly, setAdminOnly] = useState(false);
   const [initialRegisterMode, setInitialRegisterMode] = useState(false);
+  const [activationToken, setActivationToken] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('activate') || params.get('token') || '';
+  });
+
+  const handleCloseActivation = () => {
+    setActivationToken('');
+    window.history.replaceState({}, document.title, window.location.pathname);
+  };
+
+  const handleActivationLoginSuccess = (user) => {
+    if (user?.token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${user.token}`;
+    }
+    setCurrentUser(user);
+    setActivationToken('');
+    window.history.replaceState({}, document.title, window.location.pathname);
+  };
 
   const handleOpenAuth = (portal = 'user', isOnlyAdmin = false, isRegister = false) => {
     const isAdm = isOnlyAdmin || portal === 'admin';
@@ -25,13 +45,38 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user) => {
+    if (user?.token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${user.token}`;
+    }
     setCurrentUser(user);
     setIsAuthModalOpen(false);
   };
 
   const handleLogout = () => {
+    delete axios.defaults.headers.common['Authorization'];
     setCurrentUser(null);
   };
+
+  useEffect(() => {
+    if (currentUser?.token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${currentUser.token}`;
+    } else {
+      delete axios.defaults.headers.common['Authorization'];
+    }
+  }, [currentUser]);
+
+  if (activationToken) {
+    return (
+      <>
+        <LandingPage onOpenAuth={handleOpenAuth} />
+        <AccountActivationModal
+          token={activationToken}
+          onClose={handleCloseActivation}
+          onSuccessLogin={handleActivationLoginSuccess}
+        />
+      </>
+    );
+  }
 
   if (currentUser?.role === 'admin') {
     return (

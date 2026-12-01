@@ -169,3 +169,65 @@ export function getTaskDeadlineInfo(task, now = Date.now()) {
     };
   }
 }
+
+/**
+ * Automatically evaluates whether a task met its deadline.
+ * - Displays "Yes" when the employee submits the task on or before the assigned deadline.
+ * - Displays "No" when the employee submits the task after the deadline.
+ * - If the task has not yet been submitted, displays "Pending".
+ */
+export function getDeadlineMetStatus(task) {
+  if (!task) {
+    return {
+      status: 'Pending',
+      text: 'Pending',
+      badgeClass: 'deadline-met-pending',
+    };
+  }
+
+  const isCompleted = task.status === 'Completed';
+  const submissionTimestamp = task.completedAt || task.submittedAt;
+
+  // If not completed or not submitted yet
+  if (!isCompleted || !submissionTimestamp) {
+    return {
+      status: 'Pending',
+      text: 'Pending',
+      badgeClass: 'deadline-met-pending',
+    };
+  }
+
+  // If completed and no deadline was set
+  if (!task.deadline) {
+    return {
+      status: 'Yes',
+      text: 'Yes',
+      badgeClass: 'deadline-met-yes',
+    };
+  }
+
+  const deadlineMs = new Date(task.deadline).getTime();
+  const submittedMs = new Date(submissionTimestamp).getTime();
+
+  if (isNaN(deadlineMs) || isNaN(submittedMs)) {
+    return {
+      status: 'Pending',
+      text: 'Pending',
+      badgeClass: 'deadline-met-pending',
+    };
+  }
+
+  if (submittedMs <= deadlineMs) {
+    return {
+      status: 'Yes',
+      text: 'Yes',
+      badgeClass: 'deadline-met-yes',
+    };
+  } else {
+    return {
+      status: 'No',
+      text: 'No',
+      badgeClass: 'deadline-met-no',
+    };
+  }
+}

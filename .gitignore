@@ -3,7 +3,10 @@ node_modules/
 *.log
 .env
 .credentials.json
+.oauth_state_store.json
+*.bak
 *.tmp
 dist/
+scratch/
 backend/uploads/*
 !backend/uploads/.gitkeep

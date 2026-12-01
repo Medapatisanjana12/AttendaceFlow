@@ -431,7 +431,7 @@ class GoogleDriveService {
   }
 
   /**
-   * Deletes a file permanently from Google Drive.
+   * Permanently deletes a file from Google Drive.
    */
   async deleteFile(googleDriveFileId) {
     if (!this.isConfigured() || String(googleDriveFileId).startsWith('mock_')) {
@@ -443,6 +443,189 @@ class GoogleDriveService {
       fileId: googleDriveFileId,
     });
     console.log(`[GoogleDriveService] File ${googleDriveFileId} permanently deleted from Google Drive.`);
+    return true;
+  }
+
+  /**
+   * Resolves or creates employee document folder hierarchy:
+   * Workly/
+   *   Employee_Documents/
+   *     EMP_<employeeId>/
+   *       <category>/
+   */
+  async resolveEmployeeFolder(employeeId, category = 'Other_Documents') {
+    const sanitizedCat = String(category).trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'Other_Documents';
+    const sanitizedEmpId = `EMP_${String(employeeId).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+    if (!this.isConfigured()) {
+      const base = this.getMockStorageDir();
+      const folderPath = path.join(base, 'Employee_Documents', sanitizedEmpId, sanitizedCat);
+      if (!fs.existsSync(folderPath)) {
+        fs.mkdirSync(folderPath, { recursive: true });
+      }
+      return {
+        rootFolderId: 'mock_workly_root',
+        employeeDocsFolderId: 'mock_employee_docs_root',
+        empFolderId: `mock_${sanitizedEmpId}`,
+        categoryFolderId: `mock_${sanitizedCat}`,
+        folderPath,
+        cloudPath: `Workly/Employee_Documents/${sanitizedEmpId}/${sanitizedCat}`,
+      };
+    }
+
+    const drive = this.getDrive();
+    const { rootFolderId } = await this.ensureWorklyHierarchy();
+    const employeeDocsFolderId = await this.getOrCreateFolder('Employee_Documents', rootFolderId);
+    const empFolderId = await this.getOrCreateFolder(sanitizedEmpId, employeeDocsFolderId);
+    const categoryFolderId = await this.getOrCreateFolder(sanitizedCat, empFolderId);
+
+    return {
+      rootFolderId,
+      employeeDocsFolderId,
+      empFolderId,
+      categoryFolderId,
+      cloudPath: `Workly/Employee_Documents/${sanitizedEmpId}/${sanitizedCat}`,
+    };
+  }
+
+  /**
+   * Uploads an employee document to Google Drive (or local mock fallback).
+   */
+  async uploadEmployeeDocument({
+    buffer,
+    originalName,
+    mimeType,
+    employeeId,
+    category,
+    documentType,
+    description = '',
+    uploadedBy = 'Admin',
+    uploadedRole = 'admin',
+  }) {
+    const cleanFileName = `${Date.now()}_${path.basename(originalName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const folderInfo = await this.resolveEmployeeFolder(employeeId, category);
+
+    if (!this.isConfigured()) {
+      const targetPath = path.join(folderInfo.folderPath, cleanFileName);
+      fs.writeFileSync(targetPath, buffer);
+      const mockId = `mock_doc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      return {
+        googleDriveFileId: mockId,
+        googleDriveFolderId: folderInfo.categoryFolderId,
+        cloudStoragePath: `${folderInfo.cloudPath}/${cleanFileName}`,
+        fileName: cleanFileName,
+        fileSize: buffer.length,
+        fileType: mimeType,
+        localMockPath: targetPath,
+      };
+    }
+
+    const drive = this.getDrive();
+    const stream = Readable.from(buffer);
+
+    const response = await drive.files.create({
+      requestBody: {
+        name: cleanFileName,
+        parents: [folderInfo.categoryFolderId],
+        description: description || `${documentType || 'Employee Document'} for Employee ${employeeId}`,
+      },
+      media: {
+        mimeType,
+        body: stream,
+      },
+      fields: 'id, name, mimeType, size, createdTime',
+    });
+
+    return {
+      googleDriveFileId: response.data.id,
+      googleDriveFolderId: folderInfo.categoryFolderId,
+      cloudStoragePath: `${folderInfo.cloudPath}/${cleanFileName}`,
+      fileName: response.data.name || cleanFileName,
+      fileSize: parseInt(response.data.size, 10) || buffer.length,
+      fileType: response.data.mimeType || mimeType,
+    };
+  }
+
+  /**
+   * Streams an employee document for authorized preview or download.
+   */
+  async getEmployeeDocumentStream(googleDriveFileId, localMockPath, fallbackFileName = 'document') {
+    let resolvedMockPath = null;
+    if (localMockPath) {
+      if (fs.existsSync(localMockPath)) {
+        resolvedMockPath = localMockPath;
+      } else {
+        const candidate = path.join(this.getMockStorageDir(), String(localMockPath).replace(/^[/\\]?Workly[/\\]?/, ''));
+        if (fs.existsSync(candidate)) {
+          resolvedMockPath = candidate;
+        }
+      }
+    }
+
+    if (resolvedMockPath) {
+      const stat = fs.statSync(resolvedMockPath);
+      return {
+        stream: fs.createReadStream(resolvedMockPath),
+        fileName: path.basename(resolvedMockPath),
+        fileType: 'application/octet-stream',
+        fileSize: stat.size,
+      };
+    }
+
+    if (!this.isConfigured() || String(googleDriveFileId).startsWith('mock_')) {
+      return this.getMockDownloadStream(googleDriveFileId);
+    }
+
+    const drive = this.getDrive();
+    const metaRes = await drive.files.get({
+      fileId: googleDriveFileId,
+      fields: 'id, name, mimeType, size',
+    });
+
+    const streamRes = await drive.files.get(
+      { fileId: googleDriveFileId, alt: 'media' },
+      { responseType: 'stream' }
+    );
+
+    return {
+      stream: streamRes.data,
+      fileName: metaRes.data.name || fallbackFileName,
+      fileType: metaRes.data.mimeType || 'application/octet-stream',
+      fileSize: metaRes.data.size,
+    };
+  }
+
+  /**
+   * Permanently deletes an employee document from cloud storage or local disk.
+   */
+  async deleteEmployeeDocument(googleDriveFileId, localMockPath) {
+    let resolvedMockPath = null;
+    if (localMockPath) {
+      if (fs.existsSync(localMockPath)) {
+        resolvedMockPath = localMockPath;
+      } else {
+        const candidate = path.join(this.getMockStorageDir(), String(localMockPath).replace(/^[/\\]?Workly[/\\]?/, ''));
+        if (fs.existsSync(candidate)) {
+          resolvedMockPath = candidate;
+        }
+      }
+    }
+
+    if (resolvedMockPath) {
+      try {
+        fs.unlinkSync(resolvedMockPath);
+      } catch (_) {}
+    }
+
+    if (this.isConfigured() && googleDriveFileId && !String(googleDriveFileId).startsWith('mock_')) {
+      try {
+        const drive = this.getDrive();
+        await drive.files.delete({ fileId: googleDriveFileId });
+      } catch (err) {
+        console.warn(`[GoogleDriveService] Could not delete file ${googleDriveFileId}:`, err.message);
+      }
+    }
+
     return true;
   }
 

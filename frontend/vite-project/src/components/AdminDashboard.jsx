@@ -2,15 +2,20 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import socket from '../socket';
 import { API_BASE_URL, BACKEND_URL } from '../config';
-import { getTaskDeadlineInfo } from '../utils/timerUtils';
+import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
 import AttachmentManager from './AttachmentManager';
+import EmployeeProfileModal from './EmployeeProfileModal';
+import DepartmentsView from './DepartmentsView';
 
 export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
   // Navigation State
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'attendance' | 'directory' | 'allocation' | 'submissions'
+  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'attendance' | 'departments' | 'directory' | 'documents' | 'allocation' | 'submissions'
+  const [departments, setDepartments] = useState([]);
+  const [addDeptTrigger, setAddDeptTrigger] = useState(0);
 
   // Task & Dashboard State
   const [tasks, setTasks] = useState([]);
+  const [allAttachments, setAllAttachments] = useState([]);
   const [assignedTo, setAssignedTo] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -31,6 +36,11 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
   const [selectedDept, setSelectedDept] = useState(null); // null (closed) | 'IT' | 'HRD' | 'Marketing'
   const [allocationDept, setAllocationDept] = useState('All');
 
+  // Employee Profile & Document Modal State
+  const [selectedEmpForProfile, setSelectedEmpForProfile] = useState(null);
+  const [profileModalInitialTab, setProfileModalInitialTab] = useState('personal');
+  const [documentsViewSelectedEmpId, setDocumentsViewSelectedEmpId] = useState('');
+
   // Add Employee Modal State
   const [showAddEmpModal, setShowAddEmpModal] = useState(false);
   const [newEmpName, setNewEmpName] = useState('');
@@ -42,6 +52,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
   const [isUploadingResume, setIsUploadingResume] = useState(false);
   const [newEmpUsername, setNewEmpUsername] = useState('');
   const [newEmpEmail, setNewEmpEmail] = useState('');
+  const [newEmpPersonalEmail, setNewEmpPersonalEmail] = useState('');
   const [newEmpPassword, setNewEmpPassword] = useState('');
   const [newEmpDept, setNewEmpDept] = useState('IT');
   const [isAddingEmp, setIsAddingEmp] = useState(false);
@@ -84,6 +95,25 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
       .catch(() => {});
   };
 
+  // Detect and handle redirect from Google OAuth callback
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const driveStatusParam = params.get('drive_status');
+    const driveMsg = params.get('drive_msg');
+    const driveUser = params.get('drive_user');
+
+    if (driveStatusParam === 'success') {
+      fetchDriveStatus();
+      alert(`Google Drive connected successfully! ${driveUser ? `Authenticated as: ${driveUser}` : ''}`);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (driveStatusParam === 'error') {
+      fetchDriveStatus();
+      setDriveError(driveMsg || 'Google Drive authorization was not completed. Please try again.');
+      setShowDriveModal(true);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
+
   const handleSaveDriveConfig = async (e) => {
     e.preventDefault();
     if (!driveClientId || !driveClientSecret) {
@@ -93,22 +123,16 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
     try {
       setDriveSaving(true);
       setDriveError('');
-      const res = await axios.post(`${API_BASE_URL}/google-drive/configure`, {
+      await axios.post(`${API_BASE_URL}/google-drive/configure`, {
         clientId: driveClientId,
         clientSecret: driveClientSecret,
         rootFolderId: driveRootFolderId,
       });
 
-      if (res.data?.authUrl) {
-        window.location.href = res.data.authUrl;
-      } else {
-        alert('Credentials saved successfully.');
-        setShowDriveModal(false);
-        fetchDriveStatus();
-      }
+      // Navigate directly to backend auth endpoint to guarantee top-level browser cookie establishment
+      window.location.href = `${BACKEND_URL}/api/google-drive/auth`;
     } catch (err) {
       setDriveError(err.response?.data?.error || 'Failed to save Google Drive configuration.');
-    } finally {
       setDriveSaving(false);
     }
   };
@@ -188,18 +212,62 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
       .catch((err) => console.error('Error fetching attendance logs:', err));
   };
 
-  useEffect(() => {
+  const fetchDepartments = () => {
     axios
-      .get(`${API_BASE_URL}/tasks?role=admin`)
+      .get(`${API_BASE_URL}/departments`)
       .then((res) => {
         if (Array.isArray(res.data)) {
-          setTasks(res.data);
+          setDepartments(res.data);
         }
       })
-      .catch((err) => console.error('Fetch error:', err));
+      .catch((err) => console.error('Error fetching departments:', err));
+  };
 
+  const formatDateTime = (dateStr) => {
+    if (!dateStr) return '—';
+    try {
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return dateStr;
+      return d.toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch (_) {
+      return dateStr;
+    }
+  };
+
+  const fetchTasks = async () => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/tasks?role=admin`);
+      if (Array.isArray(res.data)) {
+        setTasks(res.data);
+      }
+    } catch (err) {
+      console.error('Fetch error:', err);
+    }
+  };
+
+  const fetchAttachments = async () => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/attachments?role=admin`);
+      if (Array.isArray(res.data)) {
+        setAllAttachments(res.data);
+      }
+    } catch (err) {
+      console.warn('Error fetching attachments:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetchTasks();
+    fetchAttachments();
     fetchUserModules();
     fetchAttendanceLogs();
+    fetchDepartments();
     fetchDriveStatus();
 
     socket.connect();
@@ -210,6 +278,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
       setTasks((prev) => (prev.some((t) => t.id === newTask.id) ? prev : [...prev, newTask]));
       fetchUserModules();
       fetchAttendanceLogs();
+      fetchAttachments();
     });
 
     socket.on('status_updated', (updatedTask) => {
@@ -219,17 +288,30 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
       );
       fetchUserModules();
       fetchAttendanceLogs();
+      fetchAttachments();
+    });
+
+    socket.on('attachment_uploaded', () => {
+      fetchAttachments();
+      fetchTasks();
     });
 
     socket.on('user_modules_updated', () => {
       fetchUserModules();
       fetchAttendanceLogs();
+      fetchDepartments();
+    });
+
+    socket.on('departments_updated', () => {
+      fetchDepartments();
+      fetchUserModules();
     });
 
     return () => {
       socket.off('task_assigned');
       socket.off('status_updated');
       socket.off('user_modules_updated');
+      socket.off('departments_updated');
       socket.disconnect();
     };
   }, []);
@@ -334,21 +416,41 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
     reader.readAsDataURL(file);
   };
 
+  const [resendingEmpId, setResendingEmpId] = useState(null);
+
+  const handleQuickResendActivation = async (emp) => {
+    const empId = emp.userId || emp.id;
+    try {
+      setResendingEmpId(empId);
+      const res = await axios.post(`${API_BASE_URL}/admin/employees/${empId}/resend-activation`);
+      alert(res.data?.message || `Activation email re-sent to ${emp.personalEmail || emp.email} via Brevo.`);
+      fetchUserModules();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to resend activation email.');
+    } finally {
+      setResendingEmpId(null);
+    }
+  };
+
   const handleAddEmployee = async (e) => {
     e.preventDefault();
     setEmpModalMsg({ type: '', text: '' });
-    if (!newEmpName || !newEmpEmail || !newEmpPassword) {
-      setEmpModalMsg({ type: 'error', text: 'Please fill out employee name, email, and password.' });
+    if (!newEmpName || !newEmpEmail) {
+      setEmpModalMsg({ type: 'error', text: 'Please fill out employee name and official email.' });
+      return;
+    }
+    if (!newEmpPersonalEmail) {
+      setEmpModalMsg({ type: 'error', text: 'Please enter the employee\'s personal email address to receive the activation link.' });
       return;
     }
 
     try {
       setIsAddingEmp(true);
-      await axios.post(`${API_BASE_URL}/admin/employees`, {
+      const res = await axios.post(`${API_BASE_URL}/admin/employees`, {
         name: newEmpName.trim(),
         username: newEmpUsername.trim() || newEmpName.trim().toLowerCase().replace(/\s+/g, '_'),
         email: newEmpEmail.trim().toLowerCase(),
-        password: newEmpPassword,
+        personalEmail: newEmpPersonalEmail.trim().toLowerCase(),
         department: newEmpDept,
         position: newEmpPosition.trim() || (newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : 'Marketing Associate'),
         joiningDate: newEmpJoiningDate || new Date().toISOString().split('T')[0],
@@ -356,7 +458,18 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         resume: newEmpResume.trim(),
       });
 
-      setEmpModalMsg({ type: 'success', text: `Successfully added ${newEmpName} (${newEmpPosition.trim() || 'Specialist'}) to ${newEmpDept} Department.` });
+      if (res.data?.warning) {
+        setEmpModalMsg({
+          type: 'warning',
+          text: res.data.warning,
+        });
+      } else {
+        setEmpModalMsg({
+          type: 'success',
+          text: res.data?.message || `Successfully created ${newEmpName} and sent activation email via Brevo.`,
+        });
+      }
+
       setTimeout(() => {
         setShowAddEmpModal(false);
         setNewEmpName('');
@@ -367,15 +480,30 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         setResumeFileName('');
         setNewEmpUsername('');
         setNewEmpEmail('');
+        setNewEmpPersonalEmail('');
         setNewEmpPassword('');
         setEmpModalMsg({ type: '', text: '' });
         fetchUserModules();
         fetchAttendanceLogs();
-      }, 1200);
+      }, 1500);
     } catch (err) {
       setEmpModalMsg({ type: 'error', text: err.response?.data?.error || 'Failed to add employee.' });
     } finally {
       setIsAddingEmp(false);
+    }
+  };
+
+  const handleQuickToggleStatus = async (emp) => {
+    const empId = emp.userId || emp.id;
+    const currentStatus = emp.accountStatus || 'Active';
+    const newStatus = currentStatus === 'Active' ? 'Deactivated' : 'Active';
+    if (!window.confirm(`Are you sure you want to change account status for ${emp.name} to ${newStatus}?`)) return;
+
+    try {
+      await axios.patch(`${API_BASE_URL}/admin/employees/${empId}/status`, { status: newStatus });
+      fetchUserModules();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to update employee status.');
     }
   };
 
@@ -467,13 +595,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         <div className="admin-sidebar-top">
           {/* Brand Logo Header */}
           <div className="admin-sidebar-brand">
-            <svg width="36" height="36" viewBox="0 0 40 40" fill="none">
-              <rect width="40" height="40" rx="10" fill="#F16F28" />
-              <rect x="9" y="10" width="10" height="8" rx="2" fill="#FFFFFF" />
-              <rect x="9" y="22" width="10" height="8" rx="2" fill="#242158" />
-              <rect x="22" y="10" width="9" height="20" rx="2" fill="#FFFFFF" />
-              <path d="M24.5 19.5L26.2 21.2L29.5 17.5" stroke="#F16F28" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <div className="admin-brand-icon">W</div>
             <div className="brand-text-block">
               <span className="brand-title">Workly</span>
               <span className="brand-badge">Enterprise Admin</span>
@@ -502,11 +624,31 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
 
             <button
               type="button"
+              className={`sidebar-nav-item ${activeTab === 'departments' ? 'active' : ''}`}
+              onClick={() => setActiveTab('departments')}
+            >
+              <span className="nav-label">Departments</span>
+              <span className="nav-badge">{departments.filter((d) => d.status !== 'Archived').length}</span>
+            </button>
+
+            <button
+              type="button"
               className={`sidebar-nav-item ${activeTab === 'directory' ? 'active' : ''}`}
               onClick={() => setActiveTab('directory')}
             >
               <span className="nav-label">Employee Directory</span>
               <span className="nav-badge">{userModules.length}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`sidebar-nav-item ${activeTab === 'documents' ? 'active' : ''}`}
+              onClick={() => setActiveTab('documents')}
+            >
+              <span className="nav-label">Employee Documents</span>
+              <span className="nav-badge blue">
+                {userModules.reduce((acc, m) => acc + (m.documentsCount || 0), 0)}
+              </span>
             </button>
 
             <button
@@ -573,40 +715,33 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
             <h1 className="topbar-page-title">
               {activeTab === 'dashboard' && 'Operations Dashboard'}
               {activeTab === 'attendance' && 'Employee Attendance & Activity Logs'}
+              {activeTab === 'departments' && 'Departments & Organizational Documents'}
               {activeTab === 'directory' && 'Enterprise Employee Directory'}
+              {activeTab === 'documents' && 'Secure Employee Documents & Cloud Storage'}
               {activeTab === 'allocation' && 'Task Allocation & Assignment'}
-              {activeTab === 'submissions' && 'Employee Work Submissions & Proofs'}
+              {activeTab === 'submissions' && 'Employee Work Submissions'}
             </h1>
             <span className="topbar-breadcrumb">
-              Workly Enterprise / {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+              AIMV Tech / {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
             </span>
           </div>
 
           <div className="topbar-right">
-            {driveStatus.connected ? (
-              <span className="drive-topbar-pill connected" title="Google Drive is connected and active.">
-                🟢 Drive Connected
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="btn-drive-connect-topbar"
-                onClick={() => setShowDriveModal(true)}
-                title="Google Drive not connected. Click to configure Client ID & Secret."
-              >
-                🟠 Connect Google Drive
-              </button>
-            )}
             <span className="live-pill-tag">Live Sync Active</span>
             <button
               type="button"
               className="btn-topbar-action"
               onClick={() => {
                 if (activeTab === 'directory') setShowAddEmpModal(true);
+                else if (activeTab === 'departments') setAddDeptTrigger((c) => c + 1);
                 else setActiveTab('allocation');
               }}
             >
-              {activeTab === 'directory' ? '+ Add Employee' : '+ Allocate Task'}
+              {activeTab === 'directory'
+                ? '+ Add Employee'
+                : activeTab === 'departments'
+                ? '+ Add Department'
+                : '+ Allocate Task'}
             </button>
           </div>
         </header>
@@ -716,18 +851,17 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                     <tr>
                       <th className="th-assigned">Assigned To</th>
                       <th className="th-task">Task & Instructions</th>
-                      <th className="th-deadline">Deadline & Timer</th>
-                      <th className="th-note">User Progress Note</th>
-                      <th className="th-proof">Proof of Work</th>
-                      <th className="th-feedback">Admin Feedback</th>
                       <th className="th-status">Status</th>
-                      <th className="th-updated">Task Assigned Time</th>
+                      <th className="th-proof">Work Submissions</th>
+                      <th className="th-assigned-time">Assigned Time</th>
+                      <th className="th-submitted-time">Submitted Time</th>
+                      <th className="th-deadline-met">Deadline Met?</th>
                     </tr>
                   </thead>
                   <tbody>
                     {visibleTasks.length === 0 ? (
                       <tr>
-                        <td colSpan="8" style={{ textAlign: 'center', padding: '36px', color: '#555282' }}>
+                        <td colSpan="7" style={{ textAlign: 'center', padding: '36px', color: '#555282' }}>
                           No tasks match your current filter or no tasks assigned yet.
                         </td>
                       </tr>
@@ -735,15 +869,45 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                       visibleTasks.map((task) => {
                         const statusText = task.status || 'Pending';
                         const statusKey = statusText.toLowerCase().replace(/\s+/g, '-');
-                        const timerInfo = getTaskDeadlineInfo(task, currentTime);
+                        const deadlineMet = getDeadlineMetStatus(task);
+
+                        // Attachments submitted by user for this task
+                        const taskProofAttachments = allAttachments.filter(
+                          (att) =>
+                            String(att.taskId).trim() === String(task.id).trim() &&
+                            (att.uploadDirection === 'User_to_Admin' || !att.uploadDirection)
+                        );
+
+                        const legacyProofLink = task.proofAttachment;
+                        const hasLegacyProof =
+                          legacyProofLink &&
+                          !taskProofAttachments.some(
+                            (att) =>
+                              (att.storagePath && legacyProofLink.includes(att.storagePath)) ||
+                              (att.id && legacyProofLink.includes(att.id))
+                          );
+
+                        const hasProof = taskProofAttachments.length > 0 || hasLegacyProof;
 
                         return (
-                          <tr key={task.id} className={`admin-task-row row-${statusKey} ${timerInfo.rowClass}`}>
-                            <td className="td-assigned"><strong>{task.assignedTo}</strong></td>
+                          <tr key={task.id} className={`admin-task-row row-${statusKey}`}>
+                            {/* 1. Assigned To */}
+                            <td className="td-assigned">
+                              <div className="assigned-user-name">
+                                <strong>{task.assignedTo}</strong>
+                              </div>
+                              {task.assignedToEmail && (
+                                <div className="assigned-user-email">{task.assignedToEmail}</div>
+                              )}
+                            </td>
+
+                            {/* 2. Task & Instructions */}
                             <td className="td-task">
-                              <div style={{ fontWeight: 700 }}>{task.title}</div>
+                              <div className="task-title-text" style={{ fontWeight: 700, color: '#242158' }}>
+                                {task.title}
+                              </div>
                               {task.description && !task.description.toLowerCase().includes('review formal guidelines') && (
-                                <div style={{ fontSize: '13px', color: '#555282', marginTop: '3px' }}>
+                                <div style={{ fontSize: '13px', color: '#555282', marginTop: '4px', lineHeight: '1.4' }}>
                                   {task.description}
                                 </div>
                               )}
@@ -756,128 +920,208 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                                     className="admin-shared-doc-link"
                                     title="View document shared with employee"
                                   >
-                                    View Shared Document ↗
+                                    Shared Document
                                   </a>
                                 </div>
                               )}
-                            </td>
-                            <td className={`deadline-col-cell ${timerInfo.colClass}`}>
-                              <div className={`deadline-timer-badge ${timerInfo.badgeClass}`}>
-                                <div className="timer-main-badge">{timerInfo.primaryText}</div>
-                                {timerInfo.secondaryText && (
-                                  <div className="timer-sub-text">{timerInfo.secondaryText}</div>
+                              {/* Inline Admin Feedback */}
+                              <div className="task-inline-feedback-wrap" style={{ marginTop: '8px' }}>
+                                {feedbackEditingTaskId === task.id ? (
+                                  <div className="feedback-edit-cell">
+                                    <textarea
+                                      className="feedback-inline-textarea"
+                                      placeholder="Write guidance or review notes for user..."
+                                      value={feedbackText}
+                                      onChange={(e) => setFeedbackText(e.target.value)}
+                                      rows={2}
+                                      autoFocus
+                                    />
+                                    <div className="feedback-edit-actions">
+                                      <button
+                                        type="button"
+                                        className="btn-feedback-save"
+                                        disabled={submittingFeedback}
+                                        onClick={() => handleSaveFeedback(task.id)}
+                                      >
+                                        Save Feedback
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn-feedback-cancel"
+                                        onClick={() => setFeedbackEditingTaskId(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : task.adminFeedback ? (
+                                  <div className="admin-feedback-display">
+                                    <span className="feedback-quote-text" title={task.adminFeedback}>
+                                      "{task.adminFeedback}"
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn-feedback-edit"
+                                      title="Edit feedback"
+                                      onClick={() => handleOpenFeedback(task)}
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-give-feedback-sm"
+                                    onClick={() => handleOpenFeedback(task)}
+                                    title="Add admin guidance for this task"
+                                  >
+                                    + Add Feedback
+                                  </button>
                                 )}
                               </div>
                             </td>
-                            <td className="td-note">
-                              {task.userNote ? (
-                                <span className="note-bubble">{task.userNote}</span>
-                              ) : (
-                                <span style={{ color: '#94a3b8' }}>No notes yet</span>
-                              )}
-                            </td>
-                            <td className="td-proof">
-                              {task.proofAttachment ? (
-                                <a
-                                  href={task.proofAttachment.startsWith('/') ? `${BACKEND_URL}${task.proofAttachment}` : task.proofAttachment}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="admin-proof-badge"
-                                  title={`Open proof: ${task.proofAttachment}`}
-                                >
-                                  {task.proofAttachment.startsWith('/uploads/') ? 'View Document ↗' : 'Open Link ↗'}
-                                </a>
-                              ) : (
-                                <span style={{ color: '#94a3b8', fontSize: '13px' }}>— No proof —</span>
+
+                            {/* 3. Status */}
+                            <td className="td-status status-cell">
+                              <span className={`badge ${statusKey}`}>
+                                {statusText}
+                              </span>
+                              {(task.adminChecked === true || task.adminChecked === 'true') && (
+                                <div style={{ marginTop: '6px' }}>
+                                  <span className="badge-admin-checked-pill-sm">
+                                    Checked
+                                  </span>
+                                </div>
                               )}
                               <div style={{ marginTop: '6px' }}>
                                 <button
                                   type="button"
-                                  className="btn-admin-manage-att"
-                                  onClick={() => setAttachmentModalTask(task)}
-                                  title="View or upload Drive files & deliverables for this task"
+                                  className={`btn-check-toggle-sm ${task.adminChecked ? 'is-checked' : ''}`}
+                                  onClick={() => handleToggleCheckTask(task.id, !task.adminChecked)}
+                                  title={task.adminChecked ? 'Mark deliverables as unchecked' : 'Mark deliverables as checked by Admin'}
                                 >
-                                  Drive Files
+                                  {task.adminChecked ? 'Uncheck' : 'Mark Checked'}
                                 </button>
                               </div>
                             </td>
-                            <td className="td-feedback">
-                              {feedbackEditingTaskId === task.id ? (
-                                <div className="feedback-edit-cell">
-                                  <textarea
-                                    className="feedback-inline-textarea"
-                                    placeholder="Write guidance or review notes for user..."
-                                    value={feedbackText}
-                                    onChange={(e) => setFeedbackText(e.target.value)}
-                                    rows={2}
-                                    autoFocus
-                                  />
-                                  <div className="feedback-edit-actions">
-                                    <button
-                                      type="button"
-                                      className="btn-feedback-save"
-                                      disabled={submittingFeedback}
-                                      onClick={() => handleSaveFeedback(task.id)}
-                                    >
-                                      {submittingFeedback ? 'Saving...' : 'Save Feedback'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn-feedback-cancel"
-                                      onClick={() => setFeedbackEditingTaskId(null)}
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : task.adminFeedback ? (
-                                <div className="admin-feedback-display">
-                                  <span className="feedback-quote-text" title={task.adminFeedback}>
-                                    "{task.adminFeedback}"
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="btn-feedback-edit"
-                                    title="Edit feedback"
-                                    onClick={() => handleOpenFeedback(task)}
-                                  >
-                                    Edit
-                                  </button>
+
+                            {/* 4. Work Submissions */}
+                            <td className="td-proof">
+                              {!hasProof ? (
+                                <div className="empty-proof-box">
+                                  <span className="empty-proof-text">— No submissions —</span>
                                 </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  className="btn-give-feedback"
-                                  onClick={() => handleOpenFeedback(task)}
-                                >
-                                  + Give Feedback
-                                </button>
+                                <div className="proof-attachments-container">
+                                  {taskProofAttachments.map((att) => {
+                                    const attId = att.id || att.attachmentId;
+                                    const previewUrl = `${BACKEND_URL}/api/attachments/download/${attId}?role=admin&disposition=inline`;
+                                    const downloadUrl = `${BACKEND_URL}/api/attachments/download/${attId}?role=admin`;
+                                    const ext = (att.originalFileName || att.fileName || '').split('.').pop().toUpperCase();
+
+                                    return (
+                                      <div key={attId} className="proof-attachment-card">
+                                        <div className="proof-card-header">
+                                          <span className="proof-file-type-badge">{ext || 'FILE'}</span>
+                                          <span className="proof-file-name" title={att.originalFileName || att.fileName}>
+                                            {att.originalFileName || att.fileName}
+                                          </span>
+                                        </div>
+
+                                        <div className="proof-card-meta">
+                                          <span className="proof-timestamp">
+                                            {formatDateTime(att.createdAt || att.uploadedDate)}
+                                          </span>
+                                          {att.description && (
+                                            <span className="proof-user-note" title={att.description}>
+                                              "{att.description}"
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <div className="proof-card-actions">
+                                          <a
+                                            href={previewUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn-proof-preview"
+                                            title="Preview document in browser"
+                                          >
+                                            Preview
+                                          </a>
+                                          <a
+                                            href={downloadUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn-proof-download"
+                                            title="Download document"
+                                          >
+                                            Download
+                                          </a>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+
+                                  {/* Legacy single proof link/file if present */}
+                                  {hasLegacyProof && (
+                                    <div className="proof-attachment-card legacy-proof-card">
+                                      <div className="proof-card-header">
+                                        <span className="proof-file-type-badge">LINK</span>
+                                        <span className="proof-file-name" title={legacyProofLink}>
+                                          {legacyProofLink.startsWith('/uploads/')
+                                            ? legacyProofLink.split('/').pop()
+                                            : 'External Link'}
+                                        </span>
+                                      </div>
+                                      <div className="proof-card-actions">
+                                        <a
+                                          href={legacyProofLink.startsWith('/') ? `${BACKEND_URL}${legacyProofLink}` : legacyProofLink}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="btn-proof-preview"
+                                        >
+                                          {legacyProofLink.startsWith('/uploads/') ? 'View Document' : 'Open Link'}
+                                        </a>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               )}
                             </td>
-                            <td className="td-status status-cell">
-                              <span className={`badge ${statusText.toLowerCase().replace(' ', '-')}`}>
-                                {statusText}
+
+                            {/* 5. Assigned Time */}
+                            <td className="td-assigned-time">
+                              <span className="time-display-text">
+                                {formatDateTime(task.createdAt || task.assignedDate || task.updatedAt)}
                               </span>
-                              {(task.adminChecked === true || task.adminChecked === 'true') && (
-                                <div style={{ marginTop: '5px' }}>
-                                  <span className="badge-admin-checked-pill-sm">
-                                    ✓ Checked
-                                  </span>
-                                </div>
+                            </td>
+
+                            {/* 6. Submitted Time */}
+                            <td className="td-submitted-time">
+                              {task.completedAt || task.submittedAt ? (
+                                <span className="time-display-text submitted-highlight">
+                                  {formatDateTime(task.completedAt || task.submittedAt)}
+                                </span>
+                              ) : (
+                                <span className="empty-time-text">— Not Submitted —</span>
                               )}
                             </td>
-                            <td className="td-updated">
-                              {task.createdAt ? (
-                                new Date(task.createdAt).toLocaleString(undefined, {
-                                  year: 'numeric',
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: '2-digit',
-                                  minute: '2-digit'
-                                })
-                              ) : (
-                                task.assignedDate || task.updatedAt || '—'
-                              )}
+
+                            {/* 7. Deadline Met? */}
+                            <td className="td-deadline-met">
+                              <div className="deadline-met-cell">
+                                <span className={`deadline-met-pill ${deadlineMet.badgeClass}`}>
+                                  {deadlineMet.status === 'Yes' && 'Yes'}
+                                  {deadlineMet.status === 'No' && 'No'}
+                                  {deadlineMet.status === 'Pending' && 'Pending'}
+                                </span>
+                                {task.deadline && (
+                                  <div className="deadline-sub-info" title={`Deadline: ${task.deadline}`}>
+                                    Due: {new Date(task.deadline).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                  </div>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1025,155 +1269,159 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         )}
 
         {/* ---------------------------------------------------
+            VIEW B2: DEPARTMENTS & COMPANY DOCUMENTS HUB
+        ---------------------------------------------------- */}
+        {activeTab === 'departments' && (
+          <DepartmentsView
+            departments={departments}
+            onRefreshDepartments={() => {
+              fetchDepartments();
+              fetchUserModules();
+            }}
+            openAddModalTrigger={addDeptTrigger}
+            onOpenEmployeeProfile={(emp, tab = 'personal') => {
+              const matched = userModules.find((u) => String(u.userId) === String(emp.userId || emp.id)) || emp;
+              setSelectedEmpForProfile(matched);
+              setProfileModalInitialTab(tab);
+            }}
+          />
+        )}
+
+        {/* ---------------------------------------------------
             VIEW C: EMPLOYEE DIRECTORY VIEW
         ---------------------------------------------------- */}
         {activeTab === 'directory' && (
           <div className="formal-view-container">
-            {/* Department Metric Cards - Click to open/close department */}
-            <div className="dept-summary-row">
-              <div
-                className={`dept-summary-card it ${selectedDept === 'IT' ? 'active' : ''}`}
-                onClick={() => setSelectedDept(selectedDept === 'IT' ? null : 'IT')}
-                role="button"
-                tabIndex={0}
-                style={{ cursor: 'pointer' }}
-              >
-                <div className="dept-card-top">
-                  <span className="dept-tag">IT Department</span>
-                  <span className="dept-open-status-hint">
-                    {selectedDept === 'IT' ? 'Open ▼' : 'Click to Open →'}
-                  </span>
-                </div>
-                <h3>Information Technology</h3>
-                <p>Software development, bug fixes, architecture & infrastructure</p>
-                <div className="dept-card-stats">
-                  <span>{userModules.filter((m) => (m.department || 'IT') === 'IT').length} Members</span>
-                  <span>•</span>
-                  <span>{userModules.filter((m) => (m.department || 'IT') === 'IT').reduce((acc, m) => acc + m.totalAssigned, 0)} Tasks</span>
-                </div>
-              </div>
+            {/* Department Metric Cards - Dynamically driven from Departments */}
+            {(() => {
+              const activeDepts = departments.filter((d) => d.status !== 'Archived');
+              const deptList = activeDepts.length > 0
+                ? activeDepts
+                : [
+                    { code: 'IT', name: 'Information Technology', description: 'Software development, bug fixes, architecture & infrastructure' },
+                    { code: 'HRD', name: 'Human Resource Development', description: 'Talent management, compliance, onboarding & team performance' },
+                    { code: 'Marketing', name: 'Marketing & Growth', description: 'Brand visibility, campaigns, digital outreach & client proposals' },
+                  ];
 
-              <div
-                className={`dept-summary-card hrd ${selectedDept === 'HRD' ? 'active' : ''}`}
-                onClick={() => setSelectedDept(selectedDept === 'HRD' ? null : 'HRD')}
-                role="button"
-                tabIndex={0}
-                style={{ cursor: 'pointer' }}
-              >
-                <div className="dept-card-top">
-                  <span className="dept-tag">HRD Department</span>
-                  <span className="dept-open-status-hint">
-                    {selectedDept === 'HRD' ? 'Open ▼' : 'Click to Open →'}
-                  </span>
-                </div>
-                <h3>Human Resource Dev</h3>
-                <p>Talent management, compliance, onboarding & team performance</p>
-                <div className="dept-card-stats">
-                  <span>{userModules.filter((m) => m.department === 'HRD').length} Members</span>
-                  <span>•</span>
-                  <span>{userModules.filter((m) => m.department === 'HRD').reduce((acc, m) => acc + m.totalAssigned, 0)} Tasks</span>
-                </div>
-              </div>
-
-              <div
-                className={`dept-summary-card mkt ${selectedDept === 'Marketing' ? 'active' : ''}`}
-                onClick={() => setSelectedDept(selectedDept === 'Marketing' ? null : 'Marketing')}
-                role="button"
-                tabIndex={0}
-                style={{ cursor: 'pointer' }}
-              >
-                <div className="dept-card-top">
-                  <span className="dept-tag">Marketing Department</span>
-                  <span className="dept-open-status-hint">
-                    {selectedDept === 'Marketing' ? 'Open ▼' : 'Click to Open →'}
-                  </span>
-                </div>
-                <h3>Marketing & Growth</h3>
-                <p>Brand visibility, campaigns, digital outreach & client proposals</p>
-                <div className="dept-card-stats">
-                  <span>{userModules.filter((m) => m.department === 'Marketing').length} Members</span>
-                  <span>•</span>
-                  <span>{userModules.filter((m) => m.department === 'Marketing').reduce((acc, m) => acc + m.totalAssigned, 0)} Tasks</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Department-Gated: Show prompt when no department is open */}
-            {!selectedDept ? (
-              <div className="dept-gated-placeholder">
-                <div className="dept-gated-icon-box">🏢</div>
-                <h3 className="dept-gated-title">Select a Department to View Employee Details</h3>
-                <p className="dept-gated-desc">
-                  Employee profiles and details are kept organized by department. Click any department card above to open its employee directory.
-                </p>
-                <div className="dept-quick-open-buttons">
-                  <button type="button" className="btn-open-dept-pill it" onClick={() => setSelectedDept('IT')}>
-                    Open IT Department ({userModules.filter((m) => (m.department || 'IT') === 'IT').length})
-                  </button>
-                  <button type="button" className="btn-open-dept-pill hrd" onClick={() => setSelectedDept('HRD')}>
-                    Open HRD Department ({userModules.filter((m) => m.department === 'HRD').length})
-                  </button>
-                  <button type="button" className="btn-open-dept-pill mkt" onClick={() => setSelectedDept('Marketing')}>
-                    Open Marketing Department ({userModules.filter((m) => m.department === 'Marketing').length})
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                {/* Department Filter & Action Bar */}
-                <div className="directory-action-bar">
-                  <div className="filter-pills">
-                    <span className="active-dept-label">
-                      Viewing: <strong>{selectedDept} Department</strong>
-                    </span>
-                    {['IT', 'HRD', 'Marketing'].map((dept) => (
-                      <button
-                        key={dept}
-                        type="button"
-                        className={selectedDept === dept ? 'pill active' : 'pill'}
-                        onClick={() => setSelectedDept(dept)}
-                      >
-                        {dept} Dept
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="pill pill-close-dept"
-                      onClick={() => setSelectedDept(null)}
-                      title="Close department directory"
-                    >
-                      ✕ Close Department
-                    </button>
+              return (
+                <>
+                  <div className="dept-summary-row">
+                    {deptList.map((dept) => {
+                      const code = dept.code;
+                      const slugClass = code.toLowerCase() === 'marketing' ? 'mkt' : code.toLowerCase();
+                      const membersInDept = userModules.filter(
+                        (m) => (m.department || 'IT').toLowerCase() === code.toLowerCase() || (m.department || '').toLowerCase() === dept.name.toLowerCase()
+                      );
+                      return (
+                        <div
+                          key={dept.id || code}
+                          className={`dept-summary-card ${slugClass} ${selectedDept === code ? 'active' : ''}`}
+                          onClick={() => setSelectedDept(selectedDept === code ? null : code)}
+                          role="button"
+                          tabIndex={0}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <div className="dept-card-top">
+                            <span className="dept-tag">{code} Department</span>
+                            <span className="dept-open-status-hint">
+                              {selectedDept === code ? 'Open' : 'Click to Open'}
+                            </span>
+                          </div>
+                          <h3>{dept.name}</h3>
+                          <p>{dept.description}</p>
+                          <div className="dept-card-stats">
+                            <span>{membersInDept.length} Members</span>
+                            <span>•</span>
+                            <span>{membersInDept.reduce((acc, m) => acc + (m.totalAssigned || 0), 0)} Tasks</span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  <div className="dir-search-wrap">
-                    <input
-                      type="text"
-                      placeholder={`Search ${selectedDept} by name or email...`}
-                      value={memberSearchQuery}
-                      onChange={(e) => setMemberSearchQuery(e.target.value)}
-                      className="formal-search-input"
-                    />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => setShowAddEmpModal(true)}
-                    >
-                      + Add New Employee
-                    </button>
-                  </div>
-                </div>
+                  {/* Department-Gated: Show prompt when no department is open */}
+                  {!selectedDept ? (
+                    <div className="dept-gated-placeholder">
+                      <h3 className="dept-gated-title">Select a Department to View Employee Details</h3>
+                      <p className="dept-gated-desc">
+                        Employee profiles and details are kept organized by department. Click any department card above to open its employee directory.
+                      </p>
+                      <div className="dept-quick-open-buttons">
+                        {deptList.map((dept) => {
+                          const code = dept.code;
+                          const slugClass = code.toLowerCase() === 'marketing' ? 'mkt' : code.toLowerCase();
+                          const count = userModules.filter(
+                            (m) => (m.department || 'IT').toLowerCase() === code.toLowerCase()
+                          ).length;
+                          return (
+                            <button
+                              key={dept.id || code}
+                              type="button"
+                              className={`btn-open-dept-pill ${slugClass}`}
+                              onClick={() => setSelectedDept(code)}
+                            >
+                              Open {code} Department ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Department Filter & Action Bar */}
+                      <div className="directory-action-bar">
+                        <div className="filter-pills">
+                          <span className="active-dept-label">
+                            Viewing: <strong>{selectedDept} Department</strong>
+                          </span>
+                          {deptList.map((d) => (
+                            <button
+                              key={d.id || d.code}
+                              type="button"
+                              className={selectedDept === d.code ? 'pill active' : 'pill'}
+                              onClick={() => setSelectedDept(d.code)}
+                            >
+                              {d.code} Dept
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="pill pill-close-dept"
+                            onClick={() => setSelectedDept(null)}
+                            title="Close department directory"
+                          >
+                            Close Department
+                          </button>
+                        </div>
 
-            {/* Employee Directory Cards Grid */}
-            <div className="user-modules-grid">
-              {userModules
-                .filter((m) => {
-                  const mDept = m.department || 'IT';
-                  const matchesDept = mDept === selectedDept;
-                  const q = memberSearchQuery.toLowerCase();
-                  const matchesQuery = !q || m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
-                  return matchesDept && matchesQuery;
-                })
+                        <div className="dir-search-wrap">
+                          <input
+                            type="text"
+                            placeholder={`Search ${selectedDept} by name or email...`}
+                            value={memberSearchQuery}
+                            onChange={(e) => setMemberSearchQuery(e.target.value)}
+                            className="formal-search-input"
+                          />
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => setShowAddEmpModal(true)}
+                          >
+                            + Add New Employee
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Employee Directory Cards Grid */}
+                      <div className="user-modules-grid">
+                        {userModules
+                          .filter((m) => {
+                            const mDept = m.department || 'IT';
+                            const matchesDept = mDept.toLowerCase() === selectedDept.toLowerCase();
+                            const q = memberSearchQuery.toLowerCase();
+                            const matchesQuery = !q || m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
+                            return matchesDept && matchesQuery;
+                          })
                 .map((m) => {
                   const dept = m.department || 'IT';
                   const initials = m.name.slice(0, 2).toUpperCase();
@@ -1183,9 +1431,25 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                       <div className="module-top">
                         <div className="member-avatar">{initials}</div>
                         <div className="member-meta">
-                          <h4>{m.name}</h4>
+                          <div className="emp-card-header-row">
+                            <h4>{m.name}</h4>
+                            <span className={`emp-status-badge ${(m.accountStatus || 'Active').toLowerCase()}`}>
+                              {m.accountStatus || 'Active'}
+                            </span>
+                          </div>
                           <span className="member-email">@{m.username}</span>
-                          <span className={`dept-badge ${dept.toLowerCase()}`}>{dept}</span>
+                          <div className="emp-card-tags-flex">
+                            <span className={`dept-badge ${dept.toLowerCase()}`}>{dept}</span>
+                            <span
+                              className={`email-delivery-badge ${(m.onboardingEmailStatus || 'Sent').toLowerCase()}`}
+                              title={m.onboardingEmailSentAt ? `Sent on ${new Date(m.onboardingEmailSentAt).toLocaleDateString()}` : ''}
+                            >
+                              Email: {m.onboardingEmailStatus || 'Sent'}
+                            </span>
+                            <span className="emp-docs-pill">
+                              {m.documentsCount || 0} Docs
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -1199,13 +1463,20 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                         </div>
 
                         <div className="emp-detail-row">
-                          <span className="emp-detail-label">Joining Date:</span>
-                          <span className="emp-detail-value">{m.joiningDate || '—'}</span>
+                          <span className="emp-detail-label">Official Email:</span>
+                          <span className="emp-detail-value emp-email-text" title={m.email}>{m.email}</span>
                         </div>
 
                         <div className="emp-detail-row">
-                          <span className="emp-detail-label">Email:</span>
-                          <span className="emp-detail-value emp-email-text" title={m.email}>{m.email}</span>
+                          <span className="emp-detail-label">Personal Email:</span>
+                          <span className="emp-detail-value emp-email-text highlight-personal" title={m.personalEmail || m.email}>
+                            {m.personalEmail || m.email}
+                          </span>
+                        </div>
+
+                        <div className="emp-detail-row">
+                          <span className="emp-detail-label">Joining Date:</span>
+                          <span className="emp-detail-value">{m.joiningDate || '—'}</span>
                         </div>
 
                         <div className="emp-detail-row">
@@ -1223,12 +1494,58 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                               className="emp-resume-link"
                               title="Click to view full employee resume"
                             >
-                              View Resume ↗
+                              View Resume
                             </a>
                           ) : (
                             <span className="emp-no-resume">— No resume —</span>
                           )}
                         </div>
+                      </div>
+
+                      {/* Employee Card Action Buttons */}
+                      <div className="emp-card-actions">
+                        <button
+                          type="button"
+                          className="btn-emp-action primary"
+                          onClick={() => {
+                            setSelectedEmpForProfile(m);
+                            setProfileModalInitialTab('personal');
+                          }}
+                        >
+                          View Profile
+                        </button>
+
+                        <button
+                          type="button"
+                          className="btn-emp-action docs"
+                          onClick={() => {
+                            setSelectedEmpForProfile(m);
+                            setProfileModalInitialTab('documents');
+                          }}
+                        >
+                          Documents ({m.documentsCount || 0})
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`btn-emp-action ${m.accountStatus === 'Deactivated' ? 'activate' : 'deactivate'}`}
+                          onClick={() => handleQuickToggleStatus(m)}
+                          title={m.accountStatus === 'Deactivated' ? 'Reactivate this employee account' : 'Deactivate employee account'}
+                        >
+                          {m.accountStatus === 'Deactivated' ? 'Activate' : 'Deactivate'}
+                        </button>
+
+                        {m.accountStatus === 'Pending Activation' || m.onboardingEmailStatus !== 'Activated' ? (
+                          <button
+                            type="button"
+                            className="btn-emp-action secondary"
+                            onClick={() => handleQuickResendActivation(m)}
+                            disabled={resendingEmpId === (m.userId || m.id)}
+                            title="Resend activation email via Brevo"
+                          >
+                            {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -1236,6 +1553,72 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
             </div>
               </>
             )}
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* ---------------------------------------------------
+            VIEW: EMPLOYEE DOCUMENTS & CLOUD RECORDS
+        ---------------------------------------------------- */}
+        {activeTab === 'documents' && (
+          <div className="formal-view-container">
+            <div className="card documents-hub-card">
+              <div className="docs-hub-banner">
+                <div>
+                  <h3 className="section-card-title">Employee Document Management & Cloud Storage</h3>
+                  <p className="docs-hub-subtitle">
+                    Organize government IDs, employment contracts, and educational certificates securely in cloud storage.
+                  </p>
+                </div>
+                <div className="docs-hub-stats-pills">
+                  <span className="pill-stat">
+                    <strong>{userModules.length}</strong> Employees
+                  </span>
+                  <span className="pill-stat">
+                    <strong>{userModules.reduce((acc, m) => acc + (m.documentsCount || 0), 0)}</strong> Cloud Files
+                  </span>
+                </div>
+              </div>
+
+              {/* Quick Employee Selector Grid */}
+              <div className="docs-emp-selector-section">
+                <h4>Select an Employee to Manage Documents</h4>
+                <div className="docs-emp-cards-grid">
+                  {userModules.map((emp) => {
+                    const initials = (emp.name || 'EM').slice(0, 2).toUpperCase();
+                    return (
+                      <div
+                        key={emp.userId || emp.email}
+                        className="docs-emp-selection-card"
+                        onClick={() => {
+                          setSelectedEmpForProfile(emp);
+                          setProfileModalInitialTab('documents');
+                        }}
+                      >
+                        <div className="docs-emp-card-avatar">{initials}</div>
+                        <div className="docs-emp-card-info">
+                          <h5>{emp.name}</h5>
+                          <span className="docs-emp-card-email">{emp.email}</span>
+                          <div className="docs-emp-card-pills">
+                            <span className={`dept-badge ${(emp.department || 'IT').toLowerCase()}`}>
+                              {emp.department || 'IT'}
+                            </span>
+                            <span className="docs-count-tag">
+                              {emp.documentsCount || 0} Documents
+                            </span>
+                          </div>
+                        </div>
+                        <button type="button" className="btn-open-emp-docs">
+                          Open Docs &rarr;
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1262,9 +1645,18 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                       className="formal-select"
                     >
                       <option value="All">All Departments</option>
-                      <option value="IT">IT Department</option>
-                      <option value="HRD">HRD Department</option>
-                      <option value="Marketing">Marketing Department</option>
+                      {(departments.filter((d) => d.status !== 'Archived').length > 0
+                        ? departments.filter((d) => d.status !== 'Archived')
+                        : [
+                            { code: 'IT', name: 'IT Department' },
+                            { code: 'HRD', name: 'HRD Department' },
+                            { code: 'Marketing', name: 'Marketing Department' },
+                          ]
+                      ).map((d) => (
+                        <option key={d.id || d.code} value={d.code}>
+                          {d.name} ({d.code})
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1407,7 +1799,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
             <div className="card">
               <div className="table-header-flex">
                 <div>
-                  <h3 className="section-card-title">Employee Work Submissions & Proof of Work</h3>
+                  <h3 className="section-card-title">Employee Work Submissions</h3>
                   <p className="section-card-subtitle">
                     Review submitted deliverables, inspect uploaded documents or project links, and send feedback.
                   </p>
@@ -1442,8 +1834,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                   <thead>
                     <tr>
                       <th>Deliverable & Member</th>
-                      <th>Proof of Work (Attachment / Link)</th>
-                      <th>Progress Notes</th>
+                      <th>Work Submissions</th>
                       <th>Submission Status</th>
                       <th>Deadline Compliance</th>
                       <th>Admin Feedback</th>
@@ -1469,8 +1860,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                         const q = submissionSearch.toLowerCase();
                         return (
                           t.title.toLowerCase().includes(q) ||
-                          t.assignedTo.toLowerCase().includes(q) ||
-                          (t.userNote && t.userNote.toLowerCase().includes(q))
+                          t.assignedTo.toLowerCase().includes(q)
                         );
                       })
                       .map((task) => {
@@ -1491,7 +1881,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                                     rel="noopener noreferrer"
                                     className="admin-shared-doc-link"
                                   >
-                                    View Assigned Document ↗
+                                    View Assigned Document
                                   </a>
                                 </div>
                               )}
@@ -1504,27 +1894,10 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                                   rel="noopener noreferrer"
                                   className="admin-proof-badge"
                                 >
-                                  {task.proofAttachment.startsWith('/uploads/') ? 'View Document ↗' : 'Open Link ↗'}
+                                  {task.proofAttachment.startsWith('/uploads/') ? 'View Document' : 'Open Link'}
                                 </a>
                               ) : (
                                 <span style={{ color: '#94a3b8' }}>— No attachment —</span>
-                              )}
-                              <div style={{ marginTop: '6px' }}>
-                                <button
-                                  type="button"
-                                  className="btn-admin-manage-att"
-                                  onClick={() => setAttachmentModalTask(task)}
-                                  title="Inspect deliverables in Google Drive"
-                                >
-                                  Drive Files
-                                </button>
-                              </div>
-                            </td>
-                            <td>
-                              {task.userNote ? (
-                                <span className="note-bubble">{task.userNote}</span>
-                              ) : (
-                                <span style={{ color: '#94a3b8' }}>— No note provided —</span>
                               )}
                             </td>
                             <td>
@@ -1597,7 +1970,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                               {(task.adminChecked === true || task.adminChecked === 'true') ? (
                                 <div className="checked-status-action-cell">
                                   <span className="badge-admin-checked-pill">
-                                    <span className="checked-tick-icon">✓</span> Checked
+                                    Checked
                                   </span>
                                   <button
                                     type="button"
@@ -1615,7 +1988,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                                   onClick={() => handleToggleCheckTask(task.id, true)}
                                   title="Mark this project deliverables as checked & reviewed"
                                 >
-                                  ✓ Mark as Checked
+                                  Mark as Checked
                                 </button>
                               )}
                             </td>
@@ -1659,9 +2032,18 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                   className="formal-select"
                   required
                 >
-                  <option value="IT">IT Department (Engineering & Tech)</option>
-                  <option value="HRD">HRD Department (Human Resources)</option>
-                  <option value="Marketing">Marketing Department (Sales & Growth)</option>
+                  {(departments.filter((d) => d.status !== 'Archived').length > 0
+                    ? departments.filter((d) => d.status !== 'Archived')
+                    : [
+                        { code: 'IT', name: 'IT Department (Engineering & Tech)' },
+                        { code: 'HRD', name: 'HRD Department (Human Resources)' },
+                        { code: 'Marketing', name: 'Marketing Department (Sales & Growth)' },
+                      ]
+                  ).map((d) => (
+                    <option key={d.id || d.code} value={d.code}>
+                      {d.name} ({d.code})
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1736,14 +2118,24 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
               </div>
 
               <div className="form-group">
-                <label>Default Password <span className="required-star">*</span></label>
+                <label>Personal Email Address (for Activation Email) <span className="required-star">*</span></label>
                 <input
-                  type="password"
+                  type="email"
                   required
-                  value={newEmpPassword}
-                  onChange={(e) => setNewEmpPassword(e.target.value)}
-                  placeholder="Set initial password (min 6 chars)"
+                  value={newEmpPersonalEmail}
+                  onChange={(e) => setNewEmpPersonalEmail(e.target.value)}
+                  placeholder="e.g. employee.personal@gmail.com"
                 />
+                <small style={{ color: '#64748B', fontSize: '12px', marginTop: '4px', display: 'block' }}>
+                  Brevo will deliver the welcome email and account activation link to this address.
+                </small>
+              </div>
+
+              <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px 14px', marginBottom: '16px' }}>
+                <span style={{ fontSize: '12px', fontWeight: '700', color: '#0F172A', display: 'block', marginBottom: '4px' }}>Automated Account Activation</span>
+                <span style={{ fontSize: '12px', color: '#475569', lineHeight: '1.4', display: 'block' }}>
+                  A secure, single-use activation link will be automatically generated and sent to the employee's personal email via Brevo. The employee will create their own secure password during activation.
+                </span>
               </div>
 
               {/* Resume Document Upload & URL */}
@@ -1802,7 +2194,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                   className="btn-save"
                   disabled={isAddingEmp || isUploadingResume}
                 >
-                  {isAddingEmp ? 'Adding Employee...' : '+ Create Employee Profile'}
+                  {isAddingEmp ? 'Sending Activation Mail...' : 'Send Activation Mail'}
                 </button>
               </div>
             </form>
@@ -1910,7 +2302,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         </div>
       )}
 
-      {/* GOOGLE DRIVE ATTACHMENTS MODAL */}
+      {/* WORK SUBMISSIONS & ATTACHMENTS MODAL */}
       {attachmentModalTask && (
         <div className="modal-overlay" onClick={() => setAttachmentModalTask(null)}>
           <div className="admin-attachment-modal-card" onClick={(e) => e.stopPropagation()}>
@@ -1927,7 +2319,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                 onClick={() => setAttachmentModalTask(null)}
                 aria-label="Close"
               >
-                ✕
+                Close
               </button>
             </div>
             <div className="modal-body-attachments">
@@ -1939,7 +2331,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
                   name: adminUser?.name || 'Administrator',
                 }}
                 uploadDirection="Admin_to_User"
-                title="Task Files & Deliverables (Google Drive)"
+                title="Task Files & Deliverables"
                 canUpload={false}
               />
             </div>
@@ -1947,94 +2339,23 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout }) {
         </div>
       )}
 
-      {/* GOOGLE DRIVE CONFIGURATION MODAL */}
-      {showDriveModal && (
-        <div className="modal-overlay" onClick={() => setShowDriveModal(false)}>
-          <div className="admin-drive-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Connect Google Drive Storage</h3>
-                <p>Enter your Google Cloud OAuth credentials to store attachments directly in Google Drive.</p>
-              </div>
-              <button
-                type="button"
-                className="btn-modal-close"
-                onClick={() => setShowDriveModal(false)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
 
-            <form onSubmit={handleSaveDriveConfig} className="drive-config-form">
-              {driveError && (
-                <div className="drive-modal-error">{driveError}</div>
-              )}
 
-              <div className="drive-setup-steps-hint">
-                <strong>From your Google Cloud Console:</strong>
-                <ol>
-                  <li>Copy your <strong>OAuth Client ID</strong> and paste below.</li>
-                  <li>Copy your <strong>Client Secret</strong> and paste below.</li>
-                  <li>Ensure <code>http://localhost:5000/api/google-drive/callback</code> is added in Authorized redirect URIs.</li>
-                </ol>
-              </div>
-
-              <div className="form-group">
-                <label>Google OAuth Client ID <span style={{ color: '#EF4444' }}>*</span></label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 1234567890-abcdef.apps.googleusercontent.com"
-                  value={driveClientId}
-                  onChange={(e) => setDriveClientId(e.target.value)}
-                  className="formal-input"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Google OAuth Client Secret <span style={{ color: '#EF4444' }}>*</span></label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter your Client Secret (GOCSPX-...)"
-                  value={driveClientSecret}
-                  onChange={(e) => setDriveClientSecret(e.target.value)}
-                  className="formal-input"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Root Folder ID (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="Leave empty to auto-create 'Workly' in My Drive"
-                  value={driveRootFolderId}
-                  onChange={(e) => setDriveRootFolderId(e.target.value)}
-                  className="formal-input"
-                />
-              </div>
-
-              <div className="modal-actions-bar">
-                <button
-                  type="button"
-                  className="btn-modal-cancel"
-                  onClick={() => setShowDriveModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={driveSaving}
-                >
-                  {driveSaving ? 'Saving & Connecting...' : 'Save & Authorize with Google →'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* =====================================================
+          6. EMPLOYEE PROFILE & DOCUMENT MANAGEMENT MODAL
+      ===================================================== */}
+      <EmployeeProfileModal
+        isOpen={Boolean(selectedEmpForProfile)}
+        onClose={() => setSelectedEmpForProfile(null)}
+        employee={selectedEmpForProfile}
+        initialTab={profileModalInitialTab}
+        departments={departments.filter((d) => d.status !== 'Archived')}
+        onEmployeeUpdated={() => {
+          fetchUserModules();
+          fetchAttendanceLogs();
+          fetchDepartments();
+        }}
+      />
     </div>
   );
 }

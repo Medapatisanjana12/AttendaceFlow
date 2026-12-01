@@ -21,6 +21,13 @@ export default function AuthModal({
   const [successMsg, setSuccessMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // First-Login Password Reset State
+  const [mustResetPassword, setMustResetPassword] = useState(false);
+  const [tempUser, setTempUser] = useState(null);
+  const [currentTempPassword, setCurrentTempPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+
   // Sync portal when initialPortal, adminOnly, or initialRegisterMode changes
   useEffect(() => {
     if (isOpen) {
@@ -32,6 +39,8 @@ export default function AuthModal({
       setUsername('');
       setEmail('');
       setPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
     }
   }, [isOpen, initialPortal, adminOnly, initialRegisterMode]);
 
@@ -95,6 +104,17 @@ export default function AuthModal({
           return;
         }
 
+        // If employee is logging in for the first time with temporary credentials
+        if (res.data.mustChangePassword) {
+          setTempUser(res.data);
+          setCurrentTempPassword(password);
+          setMustResetPassword(true);
+          setError('');
+          setSuccessMsg('Welcome to Workly! Because this is your first login, please set a new secure permanent password.');
+          setIsSubmitting(false);
+          return;
+        }
+
         onLoginSuccess(res.data);
       }
     } catch (err) {
@@ -106,6 +126,42 @@ export default function AuthModal({
       } else {
         setError(err.message || 'Something went wrong during sign in');
       }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    if (newPassword.length < 6) {
+      setError('New permanent password must be at least 6 characters long.');
+      return;
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      const res = await axios.post(`${API_BASE_URL}/auth/first-login-change-password`, {
+        email: tempUser?.email || email.trim(),
+        currentPassword: currentTempPassword || password,
+        newPassword,
+        confirmPassword: confirmNewPassword,
+      });
+
+      setSuccessMsg(res.data.message || 'Password updated successfully! Entering dashboard...');
+      setTimeout(() => {
+        onLoginSuccess(res.data.user || tempUser);
+      }, 1000);
+    } catch (err) {
+      console.error('Password reset error:', err);
+      setError(err.response?.data?.error || 'Failed to update password.');
     } finally {
       setIsSubmitting(false);
     }
@@ -144,131 +200,193 @@ export default function AuthModal({
           </span>
         </div>
 
-        {/* User Sign In / Create Account Sub-tabs (Only in Member Mode) */}
-        {!adminOnly && (
-          <div className="auth-tabs auth-modal-subtabs">
-            <button
-              type="button"
-              className={!isRegisterMode ? 'tab active' : 'tab'}
-              onClick={() => {
-                setIsRegisterMode(false);
-                setError('');
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              className={isRegisterMode ? 'tab active' : 'tab'}
-              onClick={() => {
-                setIsRegisterMode(true);
-                setError('');
-              }}
-            >
-              Create Account
-            </button>
+        {mustResetPassword ? (
+          <div className="auth-first-reset-container">
+            <div className="auth-modal-title-group">
+              <span className="first-login-pill">🔒 First-Time Account Setup</span>
+              <h2>Set Permanent Password</h2>
+              <p className="subtitle">
+                Welcome to Workly{tempUser?.name ? `, ${tempUser.name}` : ''}! For security, please replace your temporary password with a new permanent password to access your dashboard.
+              </p>
+            </div>
+
+            {error && <div className="alert error">{error}</div>}
+            {successMsg && <div className="alert success">{successMsg}</div>}
+
+            <form onSubmit={handleResetPasswordSubmit} className="auth-form auth-modal-form">
+              <div className="input-group">
+                <label>Current Temporary Password</label>
+                <input
+                  type="password"
+                  placeholder="Enter temporary password"
+                  value={currentTempPassword}
+                  onChange={(e) => setCurrentTempPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="input-group">
+                <label>New Permanent Password <span className="required-star">*</span></label>
+                <input
+                  type="password"
+                  placeholder="Min 6 characters (e.g. MySecret#2026)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  minLength={6}
+                  required
+                />
+              </div>
+
+              <div className="input-group">
+                <label>Confirm Permanent Password <span className="required-star">*</span></label>
+                <input
+                  type="password"
+                  placeholder="Re-type new permanent password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  minLength={6}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-primary full-width auth-modal-submit"
+              >
+                {isSubmitting ? 'Securing Account...' : 'Set Password & Enter Dashboard →'}
+              </button>
+            </form>
           </div>
+        ) : (
+          <>
+            {/* User Sign In / Create Account Sub-tabs (Only in Member Mode) */}
+            {!adminOnly && (
+              <div className="auth-tabs auth-modal-subtabs">
+                <button
+                  type="button"
+                  className={!isRegisterMode ? 'tab active' : 'tab'}
+                  onClick={() => {
+                    setIsRegisterMode(false);
+                    setError('');
+                  }}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className={isRegisterMode ? 'tab active' : 'tab'}
+                  onClick={() => {
+                    setIsRegisterMode(true);
+                    setError('');
+                  }}
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
+
+            <div className="auth-modal-title-group">
+              <h2>
+                {adminOnly
+                  ? 'Administrator Sign In'
+                  : isRegisterMode
+                  ? 'Create Member Account'
+                  : 'Team Member Sign In'}
+              </h2>
+              <p className="subtitle">
+                {adminOnly
+                  ? 'Sign in with administrative credentials to manage department operations'
+                  : isRegisterMode
+                  ? 'Register with your team handle to view and update assignments'
+                  : 'Enter your credentials to access your assigned tasks'}
+              </p>
+            </div>
+
+            {error && <div className="alert error">{error}</div>}
+            {successMsg && <div className="alert success">{successMsg}</div>}
+
+            <form onSubmit={handleSubmit} className="auth-form auth-modal-form">
+              {!adminOnly && isRegisterMode && (
+                <>
+                  <div className="input-group">
+                    <label>Full Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Jessica Taylor"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="input-group">
+                    <label>Username</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. jessica (unique handle)"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      required
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="input-group">
+                <label>{adminOnly ? 'Admin Email' : 'Work Email or Username'}</label>
+                <input
+                  type={adminOnly ? 'email' : 'text'}
+                  placeholder={
+                    adminOnly ? 'admin@company.com' : 'jessica or jessica12@gmail.com'
+                  }
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="input-group">
+                <label>Password</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={
+                  adminOnly
+                    ? 'btn-admin full-width auth-modal-submit'
+                    : 'btn-primary full-width auth-modal-submit'
+                }
+              >
+                {isSubmitting
+                  ? 'Authenticating...'
+                  : adminOnly
+                  ? 'Sign In as Admin'
+                  : isRegisterMode
+                  ? 'Create Account'
+                  : 'Sign In as User'}
+              </button>
+            </form>
+
+            {adminOnly ? (
+              <div className="demo-hint auth-modal-hint">
+                <span>Demo Admin:</span> <strong>admin@company.com</strong> / <strong>admin123</strong>
+              </div>
+            ) : !isRegisterMode ? (
+              <div className="demo-hint auth-modal-hint">
+                <span>Demo Member:</span> <strong>jessica</strong> (or <strong>jessica12@gmail.com</strong>) / <strong>user123</strong>
+              </div>
+            ) : null}
+          </>
         )}
-
-        <div className="auth-modal-title-group">
-          <h2>
-            {adminOnly
-              ? 'Administrator Sign In'
-              : isRegisterMode
-              ? 'Create Member Account'
-              : 'Team Member Sign In'}
-          </h2>
-          <p className="subtitle">
-            {adminOnly
-              ? 'Sign in with administrative credentials to manage department operations'
-              : isRegisterMode
-              ? 'Register with your team handle to view and update assignments'
-              : 'Enter your credentials to access your assigned tasks'}
-          </p>
-        </div>
-
-        {error && <div className="alert error">{error}</div>}
-        {successMsg && <div className="alert success">{successMsg}</div>}
-
-        <form onSubmit={handleSubmit} className="auth-form auth-modal-form">
-          {!adminOnly && isRegisterMode && (
-            <>
-              <div className="input-group">
-                <label>Full Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Jessica Taylor"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="input-group">
-                <label>Username</label>
-                <input
-                  type="text"
-                  placeholder="e.g. jessica (unique handle)"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
-
-          <div className="input-group">
-            <label>{adminOnly ? 'Admin Email' : 'Work Email or Username'}</label>
-            <input
-              type={adminOnly ? 'email' : 'text'}
-              placeholder={
-                adminOnly ? 'admin@company.com' : 'jessica or jessica12@gmail.com'
-              }
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="input-group">
-            <label>Password</label>
-            <input
-              type="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={
-              adminOnly
-                ? 'btn-admin full-width auth-modal-submit'
-                : 'btn-primary full-width auth-modal-submit'
-            }
-          >
-            {isSubmitting
-              ? 'Authenticating...'
-              : adminOnly
-              ? 'Sign In as Admin'
-              : isRegisterMode
-              ? 'Create Account'
-              : 'Sign In as User'}
-          </button>
-        </form>
-
-        {adminOnly ? (
-          <div className="demo-hint auth-modal-hint">
-            <span>Demo Admin:</span> <strong>admin@company.com</strong> / <strong>admin123</strong>
-          </div>
-        ) : !isRegisterMode ? (
-          <div className="demo-hint auth-modal-hint">
-            <span>Demo Member:</span> <strong>jessica</strong> (or <strong>jessica12@gmail.com</strong>) / <strong>user123</strong>
-          </div>
-        ) : null}
       </div>
     </div>
   );
