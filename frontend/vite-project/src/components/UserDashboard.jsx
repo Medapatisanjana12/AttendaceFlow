@@ -5,6 +5,8 @@ import { API_BASE_URL, BACKEND_URL } from '../config';
 import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
 import { formatFileSize, formatDate, getFileTypeBadge } from './AttachmentManager';
 import EmployeeAttendanceSection from './EmployeeAttendanceSection';
+import EmployeeLeavesSection from './EmployeeLeavesSection';
+import EmployeePerformanceSection from './EmployeePerformanceSection';
 
 const API_URL = API_BASE_URL;
 
@@ -69,8 +71,9 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
   const [docFilterCategory, setDocFilterCategory] = useState('All'); // 'All' | 'Official' | 'Task'
   const [docSortOrder, setDocSortOrder] = useState('newest'); // 'newest' | 'oldest'
 
-  // Timer Tick
+  // Timer Tick & Notifications
   const [currentTime, setCurrentTime] = useState(Date.now());
+  const [unreadLeaveCount, setUnreadLeaveCount] = useState(0);
 
   const userName =
     profile?.name || currentUser?.name || (userEmail ? userEmail.split('@')[0] : 'Employee');
@@ -161,10 +164,22 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
   useEffect(() => {
     if (!userEmail) return;
 
+    const fetchUnreadLeaveNotifications = () => {
+      axios
+        .get(`${API_BASE_URL}/notifications`)
+        .then((res) => {
+          if (typeof res.data?.unreadCount === 'number') {
+            setUnreadLeaveCount(res.data.unreadCount);
+          }
+        })
+        .catch(() => {});
+    };
+
     fetchProfile();
     fetchTasks();
     fetchOfficialDocuments();
     fetchAttachments();
+    fetchUnreadLeaveNotifications();
 
     socket.connect();
     socket.emit('join_room', { role: 'user', email: userEmail });
@@ -198,12 +213,14 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
     socket.on('status_updated', handleStatusUpdated);
     socket.on('attachment_uploaded', handleAttachmentEvent);
     socket.on('attachment_deleted', handleAttachmentEvent);
+    socket.on('leave_updated', fetchUnreadLeaveNotifications);
 
     return () => {
       socket.off('task_assigned', handleTaskAssigned);
       socket.off('status_updated', handleStatusUpdated);
       socket.off('attachment_uploaded', handleAttachmentEvent);
       socket.off('attachment_deleted', handleAttachmentEvent);
+      socket.off('leave_updated', fetchUnreadLeaveNotifications);
       socket.disconnect();
     };
   }, [userEmail]);
@@ -562,6 +579,35 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           >
             <span className="emp-nav-label">Attendance (GPS + QR)</span>
           </button>
+
+          {/* 5. My Leaves */}
+          <button
+            type="button"
+            className={`emp-nav-item ${activeSection === 'leaves' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('leaves');
+              setMobileMenuOpen(false);
+            }}
+          >
+            <span className="emp-nav-label">My Leaves</span>
+            {unreadLeaveCount > 0 && (
+              <span className="emp-nav-count-badge" title={`${unreadLeaveCount} unread leave notification(s)`}>
+                {unreadLeaveCount}
+              </span>
+            )}
+          </button>
+
+          {/* 6. My Performance */}
+          <button
+            type="button"
+            className={`emp-nav-item ${activeSection === 'performance' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('performance');
+              setMobileMenuOpen(false);
+            }}
+          >
+            <span className="emp-nav-label">My Performance</span>
+          </button>
         </nav>
 
         {/* Sidebar Footer with Logout */}
@@ -595,6 +641,8 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
               {activeSection === 'tasks' && 'Assigned Tasks'}
               {activeSection === 'documents' && 'Assigned Task Documents'}
               {activeSection === 'attendance' && 'Attendance Verification'}
+              {activeSection === 'leaves' && 'My Leaves & Balance'}
+              {activeSection === 'performance' && 'My Monthly Performance'}
             </strong>
           </div>
 
@@ -1413,6 +1461,23 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           {/* VIEW 4: EMPLOYEE GPS + QR ATTENDANCE VERIFICATION */}
           {activeSection === 'attendance' && (
             <EmployeeAttendanceSection currentUser={currentUser} />
+          )}
+
+          {/* VIEW 5: MY LEAVES */}
+          {activeSection === 'leaves' && (
+            <EmployeeLeavesSection
+              currentUser={currentUser}
+              onNotificationsUpdated={(list) => {
+                if (Array.isArray(list)) {
+                  setUnreadLeaveCount(list.filter((n) => !n.isRead).length);
+                }
+              }}
+            />
+          )}
+
+          {/* VIEW 6: MY PERFORMANCE */}
+          {activeSection === 'performance' && (
+            <EmployeePerformanceSection currentUser={currentUser} />
           )}
         </div>
       </main>

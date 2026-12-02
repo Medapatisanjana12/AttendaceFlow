@@ -40,12 +40,13 @@ const multer = require('multer');
 const googleDriveService = require('./googleDriveService');
 const cloudStorageService = require('./cloudStorageService');
 const emailService = require('./emailService');
-const { resolveFrontendUrl } = require('./urlConfig');
+const { resolveFrontendUrl, sanitizeBaseUrl, isLocalUrl, isProductionRuntime } = require('./urlConfig');
 const oauthStateManager = require('./oauthStateManager');
 const supabaseStorageService = require('./supabaseStorageService');
 const supabaseClientManager = require('./supabaseClient');
 const attendanceService = require('./attendanceService');
 const hrdProfileService = require('./hrdProfileService');
+const performanceService = require('./performanceService');
 const {
   initExcel,
   findUserByEmail,
@@ -92,6 +93,22 @@ const {
   getEmployeeAttendanceForDate,
   getAllAttendanceRecords,
   getAttendanceVerifications,
+  getTodayIstDateString,
+  getLeavePoliciesExcel,
+  upsertLeavePolicyExcel,
+  getCompanyHolidaysExcel,
+  addCompanyHolidayExcel,
+  deleteCompanyHolidayExcel,
+  getEmployeeLeaveSummaryAndRequests,
+  getAllLeaveRequestsExcel,
+  getLeaveRequestByIdExcel,
+  getLeaveAuditLogsExcel,
+  submitLeaveRequestAtomic,
+  reviewLeaveRequestAtomic,
+  cancelLeaveRequestAtomic,
+  getNotificationsExcel,
+  markNotificationReadExcel,
+  markAllNotificationsReadExcel,
 } = require('./excelservice');
 
 // Secure credential storage (isolated from tasks.xlsx to prevent workbook locking)
@@ -202,25 +219,89 @@ const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
 
-const allowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:5000',
-  'http://127.0.0.1:5000',
-  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/$/, '')] : []),
-  ...(process.env.FRONTEND_BASE_URL ? [process.env.FRONTEND_BASE_URL.replace(/\/$/, '')] : []),
-];
+function buildAllowedOrigins() {
+  const candidates = [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:5000',
+    'http://127.0.0.1:5000',
+    process.env.FRONTEND_URL,
+    process.env.FRONTEND_BASE_URL,
+    process.env.EMPLOYEE_PORTAL_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    ...(process.env.CORS_ALLOWED_ORIGINS ? String(process.env.CORS_ALLOWED_ORIGINS).split(',') : []),
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : '',
+  ];
+
+  const set = new Set();
+  candidates.forEach((raw) => {
+    const clean = sanitizeBaseUrl(raw);
+    if (clean) set.add(clean.toLowerCase());
+  });
+  return Array.from(set);
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
+function isOriginAllowed(origin, req = null) {
+  if (!origin) return true;
+  const cleanOrigin = sanitizeBaseUrl(origin).toLowerCase();
+  if (!cleanOrigin) return false;
+
+  const dynamicAllowed = buildAllowedOrigins();
+  if (dynamicAllowed.includes(cleanOrigin)) {
+    return true;
+  }
+
+  // Allow any localhost/loopback port in local non-production development
+  if (!isProductionRuntime() && isLocalUrl(cleanOrigin)) {
+    return true;
+  }
+
+  // Always allow exact same-host requests (including custom domains and Vercel previews)
+  if (req && req.headers) {
+    try {
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const originUrl = new URL(cleanOrigin);
+      if (reqHost && originUrl.host.toLowerCase() === reqHost) {
+        return true;
+      }
+    } catch (_) { }
+  }
+
+  // Allow same-project Vercel preview deployment URLs when VERCEL_PROJECT_PRODUCTION_URL is set
+  const prodHostRaw = String(process.env.VERCEL_PROJECT_PRODUCTION_URL || '').trim().toLowerCase();
+  if (prodHostRaw.endsWith('.vercel.app')) {
+    const projectSlug = prodHostRaw.slice(0, -'.vercel.app'.length);
+    try {
+      const { protocol, hostname } = new URL(cleanOrigin);
+      const hostLower = hostname.toLowerCase();
+      if (
+        protocol === 'https:' &&
+        projectSlug &&
+        hostLower.endsWith('.vercel.app') &&
+        hostLower.startsWith(`${projectSlug}-`)
+      ) {
+        return true;
+      }
+    } catch (_) { }
+  }
+
+  return false;
+}
 
 const io = new Server(server, {
   cors: {
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+      if (isOriginAllowed(origin, null)) {
         return callback(null, true);
       }
-      if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
-        return callback(null, true);
-      }
-      return callback(null, true);
+      return callback(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH'],
@@ -228,17 +309,13 @@ const io = new Server(server, {
 });
 
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
-        return callback(null, true);
-      }
-      if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
-        return callback(null, true);
-      }
-      return callback(null, true);
-    },
-    credentials: true,
+  cors((req, callback) => {
+    const origin = req.headers?.origin;
+    const allowed = isOriginAllowed(origin, req);
+    callback(null, {
+      origin: allowed,
+      credentials: true,
+    });
   })
 );
 
@@ -1337,6 +1414,499 @@ app.post('/api/employee/attendance/verify', authenticateToken, async (req, res) 
       error: err.message || 'Attendance verification failed.',
       verification: err.verification || null,
     });
+  }
+});
+
+// =============================================================================
+// LEAVE MANAGEMENT, NOTIFICATIONS & MONTHLY PERFORMANCE TRACKING ROUTES
+// =============================================================================
+
+async function emitEmployeeRealtimeEvent(employeeId, eventName, payload) {
+  try {
+    io.to('admins').emit(eventName, payload);
+    const emp = await findUserById(employeeId);
+    if (emp) {
+      if (emp.email) io.to(String(emp.email).trim().toLowerCase()).emit(eventName, payload);
+      if (emp.username) io.to(String(emp.username).trim().toLowerCase()).emit(eventName, payload);
+      if (emp.name) io.to(String(emp.name).trim().toLowerCase()).emit(eventName, payload);
+    }
+  } catch (_) {}
+}
+
+// GET /api/leaves/policy (Authenticated - returns configured policies & holidays)
+app.get('/api/leaves/policy', authenticateToken, async (req, res) => {
+  try {
+    const leaveYear = String(req.query.year || getTodayIstDateString().slice(0, 4));
+    const [policies, holidays, mySummary] = await Promise.all([
+      getLeavePoliciesExcel(),
+      getCompanyHolidaysExcel({ leaveYear }),
+      req.user.role === 'admin'
+        ? Promise.resolve(null)
+        : getEmployeeLeaveSummaryAndRequests({ employeeId: req.user.id, leaveYear }),
+    ]);
+    res.json({
+      leaveYear,
+      todayIst: getTodayIstDateString(),
+      policies,
+      holidays,
+      myPolicy: mySummary?.policy || null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load leave policy settings' });
+  }
+});
+
+// PUT /api/admin/leaves/policy (Admin only - configure leave entitlement, weights & thresholds)
+app.put('/api/admin/leaves/policy', requireAdmin, async (req, res) => {
+  try {
+    const {
+      employeeCategory,
+      leaveYear,
+      annualEntitlementDays,
+      attendanceWeight,
+      taskWeight,
+      allowRetrospective,
+      excellentThreshold,
+      goodThreshold,
+      averageThreshold,
+    } = req.body;
+
+    const updated = await upsertLeavePolicyExcel({
+      employeeCategory,
+      leaveYear,
+      annualEntitlementDays,
+      attendanceWeight,
+      taskWeight,
+      allowRetrospective,
+      excellentThreshold,
+      goodThreshold,
+      averageThreshold,
+      updatedBy: req.user.name || req.user.email || 'Admin',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id || '1',
+      action: 'LEAVE_POLICY_UPDATED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Updated Leave/Performance Policy for ${updated.employeeCategory} (${updated.leaveYear}): Entitlement=${updated.annualEntitlementDays}d, Weights=${updated.attendanceWeight}/${updated.taskWeight}, Retrospective=${updated.allowRetrospective}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.emit('leave_policy_updated', updated);
+    res.json({
+      success: true,
+      message: `Leave policy updated for ${updated.employeeCategory} (${updated.leaveYear}).`,
+      policy: updated,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to update leave policy' });
+  }
+});
+
+// POST /api/admin/leaves/holidays (Admin only - add configured holiday)
+app.post('/api/admin/leaves/holidays', requireAdmin, async (req, res) => {
+  try {
+    const { holidayDate, holidayName } = req.body;
+    const holiday = await addCompanyHolidayExcel({
+      holidayDate,
+      holidayName,
+      createdBy: req.user.name || req.user.email || 'Admin',
+    });
+    res.status(201).json({ success: true, holiday });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to add company holiday' });
+  }
+});
+
+// DELETE /api/admin/leaves/holidays/:id (Admin only)
+app.delete('/api/admin/leaves/holidays/:id', requireAdmin, async (req, res) => {
+  try {
+    const removed = await deleteCompanyHolidayExcel(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Holiday not found' });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to delete holiday' });
+  }
+});
+
+// GET /api/leaves/balance (Authenticated employee's own leave balance)
+app.get('/api/leaves/balance', authenticateToken, async (req, res) => {
+  try {
+    if (req.query.employeeId && req.user.role !== 'admin' && String(req.query.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Access denied: You can only view your own leave balance.' });
+    }
+    const targetEmpId = req.user.role === 'admin' && req.query.employeeId ? String(req.query.employeeId) : String(req.user.id);
+    const leaveYear = String(req.query.year || getTodayIstDateString().slice(0, 4));
+    const summary = await getEmployeeLeaveSummaryAndRequests({ employeeId: targetEmpId, leaveYear });
+    res.json(summary.balance);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to calculate leave balance' });
+  }
+});
+
+// GET /api/leaves/my (Authenticated employee's own leave balance, requests, holidays & history)
+app.get('/api/leaves/my', authenticateToken, async (req, res) => {
+  try {
+    if (req.query.employeeId && req.user.role !== 'admin' && String(req.query.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Access denied: Employees cannot view another employee leave records.' });
+    }
+    const empId = String(req.user.id);
+    const leaveYear = String(req.query.year || getTodayIstDateString().slice(0, 4));
+    const [summary, auditLogs, notifications] = await Promise.all([
+      getEmployeeLeaveSummaryAndRequests({ employeeId: empId, leaveYear }),
+      getLeaveAuditLogsExcel({ employeeId: empId, limit: 100 }),
+      getNotificationsExcel({ role: 'user', employeeId: empId, limit: 25 }),
+    ]);
+    res.json({
+      ...summary,
+      todayIst: getTodayIstDateString(),
+      auditLogs,
+      notifications,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load your leave requests' });
+  }
+});
+
+// POST /api/leaves (Authenticated employee submits leave request using session identity only)
+app.post('/api/leaves', authenticateToken, async (req, res) => {
+  try {
+    const { leaveType, duration, startDate, endDate, reason } = req.body;
+    const result = await submitLeaveRequestAtomic({
+      employeeId: req.user.id,
+      leaveType,
+      duration,
+      startDate,
+      endDate,
+      reason,
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id,
+      documentId: result.request.id,
+      action: 'LEAVE_SUBMITTED',
+      performedBy: req.user.name || req.user.email || 'Employee',
+      performedRole: req.user.role || 'user',
+      details: `Submitted ${result.request.leaveType} (${result.request.duration}, ${result.request.totalDays}d) from ${result.request.startDate} to ${result.request.endDate}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    await emitEmployeeRealtimeEvent(req.user.id, 'leave_updated', {
+      type: 'SUBMITTED',
+      request: result.request,
+      balance: result.balance,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Leave request ${result.request.id} submitted (${result.request.totalDays} day(s)) and pending approval.`,
+      ...result,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to submit leave request' });
+  }
+});
+
+// POST /api/leaves/:id/cancel (Authenticated employee cancels own Pending leave request)
+app.post('/api/leaves/:id/cancel', authenticateToken, async (req, res) => {
+  try {
+    const result = await cancelLeaveRequestAtomic({
+      requestId: req.params.id,
+      employeeId: req.user.id,
+      employeeName: req.user.name || req.user.email,
+      comment: req.body?.comment || '',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: req.user.id,
+      documentId: result.request.id,
+      action: 'LEAVE_CANCELLED',
+      performedBy: req.user.name || 'Employee',
+      performedRole: req.user.role || 'user',
+      details: `Cancelled Pending leave request ${result.request.id} (${result.request.startDate} to ${result.request.endDate}).`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    await emitEmployeeRealtimeEvent(req.user.id, 'leave_updated', {
+      type: 'CANCELLED',
+      request: result.request,
+      balance: result.balance,
+    });
+
+    res.json({
+      success: true,
+      message: `Leave request ${result.request.id} cancelled and balance reservation released.`,
+      ...result,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to cancel leave request' });
+  }
+});
+
+// GET /api/admin/leaves (Admin only - all requests, summary counts & currently on leave)
+app.get('/api/admin/leaves', requireAdmin, async (req, res) => {
+  try {
+    const leaveYear = String(req.query.year || getTodayIstDateString().slice(0, 4));
+    const todayIst = getTodayIstDateString();
+    const [allRequests, filteredRequests, policies, holidays, auditLogs, users] = await Promise.all([
+      getAllLeaveRequestsExcel({}),
+      getAllLeaveRequestsExcel({
+        status: req.query.status,
+        employeeId: req.query.employeeId,
+        leaveType: req.query.leaveType,
+        startDate: req.query.startDate,
+        endDate: req.query.endDate,
+        search: req.query.search,
+      }),
+      getLeavePoliciesExcel(),
+      getCompanyHolidaysExcel({ leaveYear }),
+      getLeaveAuditLogsExcel({ limit: 150 }),
+      getAllUsers(),
+    ]);
+
+    const onLeaveTodaySet = new Set(
+      allRequests
+        .filter((r) => r.status === 'Approved' && r.startDate <= todayIst && r.endDate >= todayIst)
+        .map((r) => String(r.employeeId))
+    );
+
+    const summary = {
+      totalRequests: allRequests.length,
+      pendingRequests: allRequests.filter((r) => r.status === 'Pending').length,
+      approvedRequests: allRequests.filter((r) => r.status === 'Approved').length,
+      rejectedRequests: allRequests.filter((r) => r.status === 'Rejected').length,
+      cancelledRequests: allRequests.filter((r) => r.status === 'Cancelled').length,
+      employeesCurrentlyOnLeave: onLeaveTodaySet.size,
+    };
+
+    res.json({
+      todayIst,
+      leaveYear,
+      summary,
+      requests: filteredRequests,
+      policies,
+      holidays,
+      auditLogs,
+      employees: users.filter((u) => String(u.role || '').toLowerCase() !== 'admin').map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        department: u.department,
+        position: u.position,
+      })),
+    });
+  } catch (err) {
+    console.error('Error loading admin leave dashboard:', err);
+    res.status(500).json({ error: 'Failed to load admin leave dashboard' });
+  }
+});
+
+// GET /api/leaves/:id (Admin or owning employee only - request detail + audit history)
+app.get('/api/leaves/:id', authenticateToken, async (req, res) => {
+  try {
+    const details = await getLeaveRequestByIdExcel(req.params.id);
+    if (!details) return res.status(404).json({ error: 'Leave request not found.' });
+
+    if (req.user.role !== 'admin' && String(details.request.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Access denied: You can only view your own leave request details.' });
+    }
+
+    const auditLogs = await getLeaveAuditLogsExcel({ leaveRequestId: details.request.id });
+    res.json({ ...details, auditLogs });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load leave request details' });
+  }
+});
+
+// POST /api/admin/leaves/:id/approve (Admin only - atomic balance revalidation & approval)
+app.post('/api/admin/leaves/:id/approve', requireAdmin, async (req, res) => {
+  try {
+    const adminComment = req.body?.adminComment || req.body?.comment || '';
+    const result = await reviewLeaveRequestAtomic({
+      requestId: req.params.id,
+      action: 'APPROVE',
+      adminId: req.user.id,
+      adminName: req.user.name || req.user.email || 'Admin',
+      adminComment,
+    });
+
+    await addDocumentAuditLog({
+      employeeId: result.request.employeeId,
+      documentId: result.request.id,
+      action: 'LEAVE_APPROVED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Approved leave ${result.request.id} (${result.request.totalDays}d: ${result.request.startDate} to ${result.request.endDate}). Comment: ${result.request.adminComment}`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    await emitEmployeeRealtimeEvent(result.request.employeeId, 'leave_updated', {
+      type: 'APPROVED',
+      request: result.request,
+      balance: result.balance,
+    });
+
+    res.json({
+      success: true,
+      message: `Leave request ${result.request.id} approved (${result.request.totalDays} day(s) deducted).`,
+      ...result,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to approve leave request' });
+  }
+});
+
+// POST /api/admin/leaves/:id/reject (Admin only - atomic rejection & balance reservation release)
+app.post('/api/admin/leaves/:id/reject', requireAdmin, async (req, res) => {
+  try {
+    const adminComment = req.body?.adminComment || req.body?.comment || req.body?.reason || '';
+    const result = await reviewLeaveRequestAtomic({
+      requestId: req.params.id,
+      action: 'REJECT',
+      adminId: req.user.id,
+      adminName: req.user.name || req.user.email || 'Admin',
+      adminComment,
+    });
+
+    await addDocumentAuditLog({
+      employeeId: result.request.employeeId,
+      documentId: result.request.id,
+      action: 'LEAVE_REJECTED',
+      performedBy: req.user.name || 'Admin',
+      performedRole: 'admin',
+      details: `Rejected leave ${result.request.id} (${result.request.totalDays}d). Reason: ${result.request.adminComment}`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    await emitEmployeeRealtimeEvent(result.request.employeeId, 'leave_updated', {
+      type: 'REJECTED',
+      request: result.request,
+      balance: result.balance,
+    });
+
+    res.json({
+      success: true,
+      message: `Leave request ${result.request.id} rejected and reserved balance released.`,
+      ...result,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to reject leave request' });
+  }
+});
+
+// GET /api/notifications (Authenticated notifications for current Admin or Employee)
+app.get('/api/notifications', authenticateToken, async (req, res) => {
+  try {
+    const list = await getNotificationsExcel({
+      role: req.user.role === 'admin' ? 'admin' : 'user',
+      employeeId: req.user.id,
+      limit: parseInt(req.query.limit || '40', 10) || 40,
+    });
+    res.json({
+      notifications: list,
+      unreadCount: list.filter((n) => !n.isRead).length,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load notifications' });
+  }
+});
+
+// PATCH /api/notifications/read-all
+app.patch('/api/notifications/read-all', authenticateToken, async (req, res) => {
+  try {
+    const count = await markAllNotificationsReadExcel({
+      role: req.user.role === 'admin' ? 'admin' : 'user',
+      employeeId: req.user.id,
+    });
+    res.json({ success: true, markedCount: count });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to mark notifications read' });
+  }
+});
+
+// PATCH /api/notifications/:id/read
+app.patch('/api/notifications/:id/read', authenticateToken, async (req, res) => {
+  try {
+    const updated = await markNotificationReadExcel({
+      id: req.params.id,
+      role: req.user.role === 'admin' ? 'admin' : 'user',
+      employeeId: req.user.id,
+    });
+    if (!updated) return res.status(404).json({ error: 'Notification not found' });
+    res.json({ success: true, notification: updated });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to update notification' });
+  }
+});
+
+// GET /api/performance/my (Authenticated employee's own monthly report + trend; strictly blocks cross-employee queries)
+app.get('/api/performance/my', authenticateToken, async (req, res) => {
+  try {
+    if (req.query.employeeId && req.user.role !== 'admin' && String(req.query.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Access denied: Employees can only view their own monthly performance report.' });
+    }
+    const targetId = req.user.role === 'admin' && req.query.employeeId ? String(req.query.employeeId) : String(req.user.id);
+    const data = await performanceService.getEmployeeMonthlyPerformance({
+      employeeId: targetId,
+      month: req.query.month,
+      year: req.query.year,
+      historyMonths: req.query.historyMonths || 6,
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to calculate employee monthly performance' });
+  }
+});
+
+// GET /api/performance/my/history (Authenticated employee's historical monthly trend)
+app.get('/api/performance/my/history', authenticateToken, async (req, res) => {
+  try {
+    if (req.query.employeeId && req.user.role !== 'admin' && String(req.query.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Access denied: Cannot access another employee performance history.' });
+    }
+    const targetId = req.user.role === 'admin' && req.query.employeeId ? String(req.query.employeeId) : String(req.user.id);
+    const data = await performanceService.getEmployeeMonthlyPerformance({
+      employeeId: targetId,
+      month: req.query.month,
+      year: req.query.year,
+      historyMonths: req.query.months || 6,
+    });
+    res.json({ employeeId: targetId, trend: data.trend });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to load performance history' });
+  }
+});
+
+// GET /api/admin/performance (Admin only - monthly summary + table for all employees with filters)
+app.get('/api/admin/performance', requireAdmin, async (req, res) => {
+  try {
+    const data = await performanceService.getAdminMonthlyPerformance({
+      month: req.query.month,
+      year: req.query.year,
+      department: req.query.department,
+      employeeId: req.query.employeeId,
+      category: req.query.category,
+    });
+    res.json(data);
+  } catch (err) {
+    console.error('Error computing admin monthly performance:', err);
+    res.status(400).json({ error: err.message || 'Failed to calculate monthly performance dashboard' });
+  }
+});
+
+// GET /api/admin/performance/employees/:employeeId (Admin only - detailed individual employee report + trend)
+app.get('/api/admin/performance/employees/:employeeId', requireAdmin, async (req, res) => {
+  try {
+    const data = await performanceService.getEmployeeMonthlyPerformance({
+      employeeId: req.params.employeeId,
+      month: req.query.month,
+      year: req.query.year,
+      historyMonths: req.query.historyMonths || 6,
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: err.message || 'Failed to load employee performance report' });
   }
 });
 
@@ -4827,6 +5397,18 @@ app.post('/api/google-drive/configure', async (req, res) => {
     console.error('Failed to configure Google Drive credentials:', err);
     res.status(500).json({ error: 'Failed to configure credentials: ' + err.message });
   }
+});
+
+// Production health check endpoint (reports runtime mode and cloud storage readiness without secrets)
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'aimv-tech-portal-api',
+    runtime: IS_SERVERLESS ? 'vercel-serverless' : 'node-express',
+    nodeVersion: process.version,
+    supabaseConfigured: supabaseClientManager.isConfigured(),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // Protect all API routes from falling through to the frontend SPA index.html

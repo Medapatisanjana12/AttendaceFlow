@@ -15,6 +15,7 @@ const CLOUD_STATE_OBJECT = '_system_state/tasks.xlsx';
 let lastCloudSyncMs = 0;
 let lastKnownCloudUpdatedAt = '';
 let lastCloudMetaCheckMs = 0;
+let lastCloudMetaCheckedLockToken = null;
 let startupCloudRestoreDone = false;
 
 /**
@@ -339,13 +340,206 @@ function getCellValueString(cell) {
 
 let isInitialized = false;
 
+function _ensureColumnHeaders(sheet, columns) {
+  if (!sheet) return false;
+  let changed = false;
+  if (sheet.rowCount === 0) {
+    sheet.columns = columns;
+    return true;
+  }
+  const existing = new Set();
+  sheet.getRow(1).eachCell((c) => existing.add(getCellValueString(c)));
+  columns.forEach((col) => {
+    if (!existing.has(col.header)) {
+      const idx = sheet.columnCount + 1;
+      sheet.getCell(1, idx).value = col.header;
+      sheet.getColumn(idx).width = col.width;
+      existing.add(col.header);
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function getTodayIstDateString() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function roundLeaveNum(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function ensureLeaveAndPerformanceSheets(workbook) {
+  let changed = false;
+  const currentYear = String(parseInt(getTodayIstDateString().slice(0, 4), 10) || new Date().getFullYear());
+  const nowIso = new Date().toISOString();
+
+  let leaveReqSheet = workbook.getWorksheet('LeaveRequests');
+  if (!leaveReqSheet) {
+    leaveReqSheet = workbook.addWorksheet('LeaveRequests');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(leaveReqSheet, [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'employeeId', key: 'employeeId', width: 22 },
+      { header: 'employeeName', key: 'employeeName', width: 26 },
+      { header: 'employeeCategory', key: 'employeeCategory', width: 18 },
+      { header: 'leaveType', key: 'leaveType', width: 22 },
+      { header: 'duration', key: 'duration', width: 14 },
+      { header: 'startDate', key: 'startDate', width: 16 },
+      { header: 'endDate', key: 'endDate', width: 16 },
+      { header: 'totalDays', key: 'totalDays', width: 12 },
+      { header: 'reason', key: 'reason', width: 42 },
+      { header: 'status', key: 'status', width: 14 },
+      { header: 'appliedAt', key: 'appliedAt', width: 26 },
+      { header: 'reviewedBy', key: 'reviewedBy', width: 24 },
+      { header: 'reviewedAt', key: 'reviewedAt', width: 26 },
+      { header: 'adminComment', key: 'adminComment', width: 40 },
+      { header: 'leaveYear', key: 'leaveYear', width: 12 },
+    ])
+  ) {
+    changed = true;
+  }
+
+  let policySheet = workbook.getWorksheet('LeavePolicies');
+  if (!policySheet) {
+    policySheet = workbook.addWorksheet('LeavePolicies');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(policySheet, [
+      { header: 'id', key: 'id', width: 26 },
+      { header: 'employeeCategory', key: 'employeeCategory', width: 18 },
+      { header: 'leaveYear', key: 'leaveYear', width: 12 },
+      { header: 'annualEntitlementDays', key: 'annualEntitlementDays', width: 22 },
+      { header: 'attendanceWeight', key: 'attendanceWeight', width: 18 },
+      { header: 'taskWeight', key: 'taskWeight', width: 16 },
+      { header: 'allowRetrospective', key: 'allowRetrospective', width: 18 },
+      { header: 'excellentThreshold', key: 'excellentThreshold', width: 18 },
+      { header: 'goodThreshold', key: 'goodThreshold', width: 16 },
+      { header: 'averageThreshold', key: 'averageThreshold', width: 18 },
+      { header: 'createdAt', key: 'createdAt', width: 26 },
+      { header: 'updatedAt', key: 'updatedAt', width: 26 },
+      { header: 'updatedBy', key: 'updatedBy', width: 22 },
+    ])
+  ) {
+    changed = true;
+  }
+  if (policySheet.rowCount <= 1) {
+    policySheet.addRow([
+      `pol_exp_${currentYear}`,
+      'EXPERIENCED',
+      currentYear,
+      '14.5',
+      '50',
+      '50',
+      'false',
+      '90',
+      '75',
+      '60',
+      nowIso,
+      nowIso,
+      'System Default',
+    ]);
+    policySheet.addRow([
+      `pol_int_${currentYear}`,
+      'INTERN',
+      currentYear,
+      '14.5',
+      '50',
+      '50',
+      'false',
+      '90',
+      '75',
+      '60',
+      nowIso,
+      nowIso,
+      'System Default',
+    ]);
+    changed = true;
+  }
+
+  let auditSheet = workbook.getWorksheet('LeaveAuditLogs');
+  if (!auditSheet) {
+    auditSheet = workbook.addWorksheet('LeaveAuditLogs');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(auditSheet, [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'leaveRequestId', key: 'leaveRequestId', width: 28 },
+      { header: 'employeeId', key: 'employeeId', width: 22 },
+      { header: 'previousStatus', key: 'previousStatus', width: 16 },
+      { header: 'newStatus', key: 'newStatus', width: 16 },
+      { header: 'action', key: 'action', width: 22 },
+      { header: 'actionBy', key: 'actionBy', width: 24 },
+      { header: 'actionAt', key: 'actionAt', width: 26 },
+      { header: 'comments', key: 'comments', width: 42 },
+      { header: 'balanceImpact', key: 'balanceImpact', width: 28 },
+    ])
+  ) {
+    changed = true;
+  }
+
+  let holidaySheet = workbook.getWorksheet('CompanyHolidays');
+  if (!holidaySheet) {
+    holidaySheet = workbook.addWorksheet('CompanyHolidays');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(holidaySheet, [
+      { header: 'id', key: 'id', width: 26 },
+      { header: 'holidayDate', key: 'holidayDate', width: 16 },
+      { header: 'holidayName', key: 'holidayName', width: 34 },
+      { header: 'leaveYear', key: 'leaveYear', width: 12 },
+      { header: 'createdAt', key: 'createdAt', width: 26 },
+      { header: 'createdBy', key: 'createdBy', width: 24 },
+    ])
+  ) {
+    changed = true;
+  }
+
+  let notifSheet = workbook.getWorksheet('Notifications');
+  if (!notifSheet) {
+    notifSheet = workbook.addWorksheet('Notifications');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(notifSheet, [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'recipientRole', key: 'recipientRole', width: 16 },
+      { header: 'recipientEmployeeId', key: 'recipientEmployeeId', width: 22 },
+      { header: 'type', key: 'type', width: 24 },
+      { header: 'title', key: 'title', width: 34 },
+      { header: 'message', key: 'message', width: 65 },
+      { header: 'relatedId', key: 'relatedId', width: 28 },
+      { header: 'isRead', key: 'isRead', width: 10 },
+      { header: 'createdAt', key: 'createdAt', width: 26 },
+    ])
+  ) {
+    changed = true;
+  }
+
+  return changed;
+}
+
 /**
  * Internal initialization function, executed inside mutex.
  */
 async function ensureInitializedInternal() {
   if (isInitialized && fs.existsSync(FILE_PATH)) {
     if (IS_SERVERLESS) {
-      await _refreshFromCloudOnRead({ forceCheck: false });
+      const currentLockToken = excelMutex._currentOwner;
+      if (!currentLockToken || currentLockToken !== lastCloudMetaCheckedLockToken) {
+        lastCloudMetaCheckedLockToken = currentLockToken || Symbol('anon-check');
+        await _refreshFromCloudOnRead({ forceCheck: true });
+      }
     }
     return;
   }
@@ -688,11 +882,13 @@ async function ensureInitializedInternal() {
       { header: 'deactivated_at', key: 'deactivated_at', width: 26 },
     ];
 
+    ensureLeaveAndPerformanceSheets(workbook);
+
     await safeWriteFile(workbook);
     console.log('[excelservice] Created tasks.xlsx with Tasks, Users, Attachments, Settings, EmployeeDocuments, and DocumentAuditLogs sheets');
   } else {
     try {
-      const workbook = new ExcelJS.Workbook();
+      const workbook = new ExcelJS.Workbook(); 
       await safeReadFile(workbook);
       let needsSave = false;
 
@@ -1298,6 +1494,10 @@ async function ensureInitializedInternal() {
       ]);
       addMissingColumns('InternDetails', [{ header: 'stipend', width: 16 }]);
 
+      if (ensureLeaveAndPerformanceSheets(workbook)) {
+        needsSave = true;
+      }
+
       if (needsSave) {
         await syncUserProgressSheet(workbook);
         await safeWriteFile(workbook);
@@ -1655,6 +1855,9 @@ async function deleteUserAndRelatedRecords(userId) {
     deleteMatchingRows('ProfessionalReferences', 2);
     deleteMatchingRows('AttendanceRecords', 2);
     deleteMatchingRows('AttendanceVerifications', 3);
+    deleteMatchingRows('LeaveRequests', 2);
+    deleteMatchingRows('LeaveAuditLogs', 3);
+    deleteMatchingRows('Notifications', 3);
 
     await syncUserProgressSheet(workbook);
     await safeWriteFile(workbook);
@@ -5022,6 +5225,1159 @@ async function saveProfessionalReferencesRecords(employeeId, references = []) {
   });
 }
 
+// --- LEAVE MANAGEMENT & NOTIFICATIONS FUNCTIONS ---
+
+const VALID_LEAVE_TYPES = ['Planned Vacation', 'Sick Leave', 'Other / Personal Leave'];
+const VALID_LEAVE_DURATIONS = ['Full Day', 'Half Day'];
+
+function _parseYmdUtc(dateStr) {
+  const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() + 1 !== mo ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+function _formatUtcYmd(dt) {
+  return dt.toISOString().slice(0, 10);
+}
+
+function computeEligibleLeaveDays({ startDate, endDate, duration, holidayDatesSet = new Set() }) {
+  const sDt = _parseYmdUtc(startDate);
+  const eDt = _parseYmdUtc(endDate);
+  if (!sDt || !eDt) {
+    const err = new Error('Start date and end date must be valid YYYY-MM-DD dates.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (eDt.getTime() < sDt.getTime()) {
+    const err = new Error('End date cannot be earlier than start date.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const spanDays = Math.round((eDt.getTime() - sDt.getTime()) / 86400000) + 1;
+  if (spanDays > 366) {
+    const err = new Error('Leave request span cannot exceed 366 calendar days.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const cleanDuration = VALID_LEAVE_DURATIONS.find((x) => x.toLowerCase() === String(duration || '').trim().toLowerCase());
+  if (!cleanDuration) {
+    const err = new Error('Leave duration must be Full Day or Half Day.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (cleanDuration === 'Half Day') {
+    if (_formatUtcYmd(sDt) !== _formatUtcYmd(eDt)) {
+      const err = new Error('Half-day leave must apply to a single date (start date and end date must match).');
+      err.statusCode = 400;
+      throw err;
+    }
+    const dow = sDt.getUTCDay();
+    const ymd = _formatUtcYmd(sDt);
+    if (dow === 0 || dow === 6) {
+      const err = new Error('Half-day leave cannot be applied on a weekend.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (holidayDatesSet.has(ymd)) {
+      const err = new Error(`Selected date (${ymd}) is a configured company holiday.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    return { duration: 'Half Day', totalDays: 0.5, eligibleDates: [ymd] };
+  }
+
+  const eligibleDates = [];
+  for (let ms = sDt.getTime(); ms <= eDt.getTime(); ms += 86400000) {
+    const cur = new Date(ms);
+    const dow = cur.getUTCDay();
+    const ymd = _formatUtcYmd(cur);
+    if (dow === 0 || dow === 6) continue;
+    if (holidayDatesSet.has(ymd)) continue;
+    eligibleDates.push(ymd);
+  }
+
+  if (eligibleDates.length === 0) {
+    const err = new Error('Selected date range only falls on weekends or configured holidays.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  return { duration: 'Full Day', totalDays: eligibleDates.length, eligibleDates };
+}
+
+function _normalizeLeavePolicyRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    employeeCategory: (getCellValueString(row.getCell(2)) || 'EXPERIENCED').toUpperCase(),
+    leaveYear: getCellValueString(row.getCell(3)) || String(new Date().getFullYear()),
+    annualEntitlementDays: roundLeaveNum(parseFloat(getCellValueString(row.getCell(4)) || '14.5')),
+    attendanceWeight: roundLeaveNum(parseFloat(getCellValueString(row.getCell(5)) || '50')),
+    taskWeight: roundLeaveNum(parseFloat(getCellValueString(row.getCell(6)) || '50')),
+    allowRetrospective: getCellValueString(row.getCell(7)) === 'true',
+    excellentThreshold: parseFloat(getCellValueString(row.getCell(8)) || '90') || 90,
+    goodThreshold: parseFloat(getCellValueString(row.getCell(9)) || '75') || 75,
+    averageThreshold: parseFloat(getCellValueString(row.getCell(10)) || '60') || 60,
+    createdAt: getCellValueString(row.getCell(11)),
+    updatedAt: getCellValueString(row.getCell(12)),
+    updatedBy: getCellValueString(row.getCell(13)) || 'Admin',
+  };
+}
+
+function _normalizeLeaveRequestRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    employeeId: getCellValueString(row.getCell(2)),
+    employeeName: getCellValueString(row.getCell(3)),
+    employeeCategory: (getCellValueString(row.getCell(4)) || 'EXPERIENCED').toUpperCase(),
+    leaveType: getCellValueString(row.getCell(5)),
+    duration: getCellValueString(row.getCell(6)),
+    startDate: getCellValueString(row.getCell(7)),
+    endDate: getCellValueString(row.getCell(8)),
+    totalDays: roundLeaveNum(parseFloat(getCellValueString(row.getCell(9)) || '0')),
+    reason: getCellValueString(row.getCell(10)),
+    status: getCellValueString(row.getCell(11)) || 'Pending',
+    appliedAt: getCellValueString(row.getCell(12)),
+    reviewedBy: getCellValueString(row.getCell(13)) || '',
+    reviewedAt: getCellValueString(row.getCell(14)) || '',
+    adminComment: getCellValueString(row.getCell(15)) || '',
+    leaveYear: getCellValueString(row.getCell(16)) || getCellValueString(row.getCell(7)).slice(0, 4),
+  };
+}
+
+function _normalizeLeaveAuditRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    leaveRequestId: getCellValueString(row.getCell(2)),
+    employeeId: getCellValueString(row.getCell(3)),
+    previousStatus: getCellValueString(row.getCell(4)),
+    newStatus: getCellValueString(row.getCell(5)),
+    action: getCellValueString(row.getCell(6)),
+    actionBy: getCellValueString(row.getCell(7)),
+    actionAt: getCellValueString(row.getCell(8)),
+    comments: getCellValueString(row.getCell(9)),
+    balanceImpact: getCellValueString(row.getCell(10)),
+  };
+}
+
+function _normalizeHolidayRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    holidayDate: getCellValueString(row.getCell(2)),
+    holidayName: getCellValueString(row.getCell(3)),
+    leaveYear: getCellValueString(row.getCell(4)),
+    createdAt: getCellValueString(row.getCell(5)),
+    createdBy: getCellValueString(row.getCell(6)),
+  };
+}
+
+function _normalizeNotificationRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    recipientRole: getCellValueString(row.getCell(2)),
+    recipientEmployeeId: getCellValueString(row.getCell(3)),
+    type: getCellValueString(row.getCell(4)),
+    title: getCellValueString(row.getCell(5)),
+    message: getCellValueString(row.getCell(6)),
+    relatedId: getCellValueString(row.getCell(7)),
+    isRead: getCellValueString(row.getCell(8)) === 'true',
+    createdAt: getCellValueString(row.getCell(9)),
+  };
+}
+
+function _readEmployeeCategoriesMap(workbook) {
+  const map = new Map();
+  const profSheet = workbook.getWorksheet('EmployeeProfiles');
+  if (profSheet) {
+    profSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const empId = getCellValueString(row.getCell(1));
+      const cat = (getCellValueString(row.getCell(2)) || 'EXPERIENCED').toUpperCase();
+      if (empId) map.set(empId, cat === 'INTERN' ? 'INTERN' : 'EXPERIENCED');
+    });
+  }
+  const internSheet = workbook.getWorksheet('InternDetails');
+  if (internSheet) {
+    internSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const empId = getCellValueString(row.getCell(1));
+      if (empId && !map.has(empId)) {
+        map.set(empId, 'INTERN');
+      }
+    });
+  }
+  return map;
+}
+
+function _resolvePolicyInWorkbook(workbook, employeeCategory = 'EXPERIENCED', leaveYear = null) {
+  const targetCat = String(employeeCategory || 'EXPERIENCED').toUpperCase() === 'INTERN' ? 'INTERN' : 'EXPERIENCED';
+  const targetYear = String(leaveYear || getTodayIstDateString().slice(0, 4));
+  const sheet = workbook.getWorksheet('LeavePolicies');
+  const rows = [];
+  if (sheet) {
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      rows.push(_normalizeLeavePolicyRow(row));
+    });
+  }
+  const exact = rows.find((p) => p.employeeCategory === targetCat && p.leaveYear === targetYear);
+  if (exact) return exact;
+  const catLatest = rows.find((p) => p.employeeCategory === targetCat);
+  if (catLatest) return { ...catLatest, leaveYear: targetYear };
+  const allMatch = rows.find((p) => p.employeeCategory === 'ALL' && p.leaveYear === targetYear) || rows[0];
+  if (allMatch) return { ...allMatch, employeeCategory: targetCat, leaveYear: targetYear };
+  return {
+    id: `default_${targetCat}_${targetYear}`,
+    employeeCategory: targetCat,
+    leaveYear: targetYear,
+    annualEntitlementDays: 14.5,
+    attendanceWeight: 50,
+    taskWeight: 50,
+    allowRetrospective: false,
+    excellentThreshold: 90,
+    goodThreshold: 75,
+    averageThreshold: 60,
+    createdAt: '',
+    updatedAt: '',
+    updatedBy: 'System Default',
+  };
+}
+
+function _readHolidaySetInWorkbook(workbook, leaveYear = null) {
+  const sheet = workbook.getWorksheet('CompanyHolidays');
+  const holidays = [];
+  const dateSet = new Set();
+  if (sheet) {
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const h = _normalizeHolidayRow(row);
+      if (leaveYear && h.leaveYear !== String(leaveYear)) return;
+      holidays.push(h);
+      if (h.holidayDate) dateSet.add(h.holidayDate);
+    });
+  }
+  return { holidays, dateSet };
+}
+
+function _computeBalanceInWorkbook(workbook, employeeId, employeeCategory, leaveYear) {
+  const policy = _resolvePolicyInWorkbook(workbook, employeeCategory, leaveYear);
+  const sheet = workbook.getWorksheet('LeaveRequests');
+  let approvedDays = 0;
+  let pendingDays = 0;
+  let rejectedDays = 0;
+  let cancelledDays = 0;
+  const requests = [];
+
+  if (sheet) {
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = _normalizeLeaveRequestRow(row);
+      if (String(rec.employeeId) === String(employeeId)) {
+        requests.push(rec);
+        if (String(rec.leaveYear) === String(leaveYear)) {
+          if (rec.status === 'Approved') approvedDays += rec.totalDays;
+          else if (rec.status === 'Pending') pendingDays += rec.totalDays;
+          else if (rec.status === 'Rejected') rejectedDays += rec.totalDays;
+          else if (rec.status === 'Cancelled') cancelledDays += rec.totalDays;
+        }
+      }
+    });
+  }
+
+  approvedDays = roundLeaveNum(approvedDays);
+  pendingDays = roundLeaveNum(pendingDays);
+  rejectedDays = roundLeaveNum(rejectedDays);
+  cancelledDays = roundLeaveNum(cancelledDays);
+  const annualEntitlementDays = roundLeaveNum(policy.annualEntitlementDays);
+  const availableBalance = roundLeaveNum(Math.max(0, annualEntitlementDays - approvedDays - pendingDays));
+
+  return {
+    balance: {
+      employeeId: String(employeeId),
+      employeeCategory: policy.employeeCategory,
+      leaveYear: String(leaveYear),
+      annualEntitlementDays,
+      approvedLeaveDays: approvedDays,
+      pendingLeaveDays: pendingDays,
+      rejectedLeaveDays: rejectedDays,
+      cancelledLeaveDays: cancelledDays,
+      availableLeaveBalance: availableBalance,
+      allowRetrospective: Boolean(policy.allowRetrospective),
+    },
+    policy,
+    requests: requests.reverse(),
+  };
+}
+
+function _appendLeaveAuditRow(workbook, { leaveRequestId, employeeId, previousStatus, newStatus, action, actionBy, comments, balanceImpact }) {
+  const sheet = workbook.getWorksheet('LeaveAuditLogs');
+  if (!sheet) return null;
+  const entry = {
+    id: `laud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    leaveRequestId: String(leaveRequestId),
+    employeeId: String(employeeId),
+    previousStatus: previousStatus || 'NONE',
+    newStatus: newStatus || '',
+    action,
+    actionBy: actionBy || 'System',
+    actionAt: new Date().toISOString(),
+    comments: comments || '',
+    balanceImpact: balanceImpact || '',
+  };
+  sheet.addRow([
+    entry.id,
+    entry.leaveRequestId,
+    entry.employeeId,
+    entry.previousStatus,
+    entry.newStatus,
+    entry.action,
+    entry.actionBy,
+    entry.actionAt,
+    entry.comments,
+    entry.balanceImpact,
+  ]);
+  return entry;
+}
+
+function _appendNotificationRow(workbook, { recipientRole, recipientEmployeeId = '', type, title, message, relatedId = '' }) {
+  const sheet = workbook.getWorksheet('Notifications');
+  if (!sheet) return null;
+  const entry = {
+    id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    recipientRole,
+    recipientEmployeeId: String(recipientEmployeeId || ''),
+    type,
+    title,
+    message,
+    relatedId: String(relatedId || ''),
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  };
+  sheet.addRow([
+    entry.id,
+    entry.recipientRole,
+    entry.recipientEmployeeId,
+    entry.type,
+    entry.title,
+    entry.message,
+    entry.relatedId,
+    'false',
+    entry.createdAt,
+  ]);
+  return entry;
+}
+
+async function getLeavePoliciesExcel() {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('LeavePolicies');
+    const policies = [];
+    if (sheet) {
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        policies.push(_normalizeLeavePolicyRow(row));
+      });
+    }
+    return policies;
+  });
+}
+
+async function upsertLeavePolicyExcel({
+  employeeCategory = 'EXPERIENCED',
+  leaveYear,
+  annualEntitlementDays,
+  attendanceWeight = 50,
+  taskWeight = 50,
+  allowRetrospective = false,
+  excellentThreshold = 90,
+  goodThreshold = 75,
+  averageThreshold = 60,
+  updatedBy = 'Admin',
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('LeavePolicies');
+    if (!sheet) throw new Error('LeavePolicies sheet not found');
+
+    const targetCat = String(employeeCategory || 'EXPERIENCED').trim().toUpperCase() === 'INTERN' ? 'INTERN' : 'EXPERIENCED';
+    const targetYear = String(leaveYear || getTodayIstDateString().slice(0, 4)).trim();
+    const entDays = parseFloat(annualEntitlementDays);
+    if (!Number.isFinite(entDays) || entDays < 0 || entDays > 365) {
+      throw new Error('Annual leave entitlement must be between 0 and 365 days.');
+    }
+    const attW = parseFloat(attendanceWeight);
+    const taskW = parseFloat(taskWeight);
+    if (!Number.isFinite(attW) || !Number.isFinite(taskW) || attW < 0 || taskW < 0 || attW + taskW <= 0) {
+      throw new Error('Attendance weight and task weight must be non-negative numbers summing above 0.');
+    }
+
+    const exT = parseFloat(excellentThreshold);
+    const goT = parseFloat(goodThreshold);
+    const avT = parseFloat(averageThreshold);
+    if (!(Number.isFinite(exT) && Number.isFinite(goT) && Number.isFinite(avT) && exT > goT && goT > avT && avT >= 0 && exT <= 100)) {
+      throw new Error('Performance thresholds must satisfy 100 >= Excellent > Good > Average >= 0.');
+    }
+
+    const nowIso = new Date().toISOString();
+    let existingRow = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || existingRow) return;
+      if (
+        getCellValueString(row.getCell(2)).toUpperCase() === targetCat &&
+        getCellValueString(row.getCell(3)) === targetYear
+      ) {
+        existingRow = row;
+      }
+    });
+
+    if (existingRow) {
+      existingRow.getCell(4).value = String(roundLeaveNum(entDays));
+      existingRow.getCell(5).value = String(roundLeaveNum(attW));
+      existingRow.getCell(6).value = String(roundLeaveNum(taskW));
+      existingRow.getCell(7).value = String(Boolean(allowRetrospective));
+      existingRow.getCell(8).value = String(exT);
+      existingRow.getCell(9).value = String(goT);
+      existingRow.getCell(10).value = String(avT);
+      existingRow.getCell(12).value = nowIso;
+      existingRow.getCell(13).value = updatedBy;
+      const saved = _normalizeLeavePolicyRow(existingRow);
+      await safeWriteFile(workbook);
+      return saved;
+    }
+
+    const id = `pol_${targetCat.toLowerCase()}_${targetYear}_${Date.now()}`;
+    sheet.addRow([
+      id,
+      targetCat,
+      targetYear,
+      String(roundLeaveNum(entDays)),
+      String(roundLeaveNum(attW)),
+      String(roundLeaveNum(taskW)),
+      String(Boolean(allowRetrospective)),
+      String(exT),
+      String(goT),
+      String(avT),
+      nowIso,
+      nowIso,
+      updatedBy,
+    ]);
+    await safeWriteFile(workbook);
+    return {
+      id,
+      employeeCategory: targetCat,
+      leaveYear: targetYear,
+      annualEntitlementDays: roundLeaveNum(entDays),
+      attendanceWeight: roundLeaveNum(attW),
+      taskWeight: roundLeaveNum(taskW),
+      allowRetrospective: Boolean(allowRetrospective),
+      excellentThreshold: exT,
+      goodThreshold: goT,
+      averageThreshold: avT,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy,
+    };
+  });
+}
+
+async function getCompanyHolidaysExcel({ leaveYear } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const { holidays } = _readHolidaySetInWorkbook(workbook, leaveYear);
+    return holidays.sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+  });
+}
+
+async function addCompanyHolidayExcel({ holidayDate, holidayName, createdBy = 'Admin' }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const dt = _parseYmdUtc(holidayDate);
+    if (!dt) throw new Error('Holiday date must be in YYYY-MM-DD format.');
+    if (!holidayName || !String(holidayName).trim()) throw new Error('Holiday name is required.');
+    const ymd = _formatUtcYmd(dt);
+    const leaveYear = ymd.slice(0, 4);
+
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('CompanyHolidays');
+    let duplicate = false;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(2)) === ymd) duplicate = true;
+    });
+    if (duplicate) throw new Error(`A company holiday already exists on ${ymd}.`);
+
+    const entry = {
+      id: `hol_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      holidayDate: ymd,
+      holidayName: String(holidayName).trim(),
+      leaveYear,
+      createdAt: new Date().toISOString(),
+      createdBy,
+    };
+    sheet.addRow([entry.id, entry.holidayDate, entry.holidayName, entry.leaveYear, entry.createdAt, entry.createdBy]);
+    await safeWriteFile(workbook);
+    return entry;
+  });
+}
+
+async function deleteCompanyHolidayExcel(holidayId) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('CompanyHolidays');
+    if (!sheet) return false;
+    let rowIdx = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || rowIdx) return;
+      if (getCellValueString(row.getCell(1)) === String(holidayId).trim()) {
+        rowIdx = rowNumber;
+      }
+    });
+    if (!rowIdx) return false;
+    sheet.spliceRows(rowIdx, 1);
+    await safeWriteFile(workbook);
+    return true;
+  });
+}
+
+async function getEmployeeLeaveSummaryAndRequests({ employeeId, leaveYear } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+
+    const catMap = _readEmployeeCategoriesMap(workbook);
+    const empCategory = catMap.get(String(employeeId)) || 'EXPERIENCED';
+    const yearStr = String(leaveYear || getTodayIstDateString().slice(0, 4));
+    const { holidays } = _readHolidaySetInWorkbook(workbook, yearStr);
+    const data = _computeBalanceInWorkbook(workbook, employeeId, empCategory, yearStr);
+
+    return {
+      ...data,
+      holidays,
+    };
+  });
+}
+
+async function getAllLeaveRequestsExcel({ status, employeeId, leaveType, startDate, endDate, search } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('LeaveRequests');
+    const userSheet = workbook.getWorksheet('Users');
+    const userMetaMap = new Map();
+    if (userSheet) {
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        const u = _mapUserRow(row);
+        userMetaMap.set(String(u.id), u);
+      });
+    }
+
+    const list = [];
+    if (sheet) {
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        const rec = _normalizeLeaveRequestRow(row);
+        const u = userMetaMap.get(String(rec.employeeId));
+        list.push({
+          ...rec,
+          employeeCode: `EMP-${rec.employeeId}`,
+          department: u?.department || '',
+          position: u?.position || '',
+          employeeEmail: u?.email || '',
+        });
+      });
+    }
+    list.reverse();
+
+    const q = String(search || '').trim().toLowerCase();
+    return list.filter((r) => {
+      if (status && status !== 'All' && r.status.toLowerCase() !== String(status).toLowerCase()) return false;
+      if (employeeId && employeeId !== 'All' && String(r.employeeId) !== String(employeeId)) return false;
+      if (leaveType && leaveType !== 'All' && r.leaveType.toLowerCase() !== String(leaveType).toLowerCase()) return false;
+      if (startDate && r.endDate < startDate) return false;
+      if (endDate && r.startDate > endDate) return false;
+      if (q) {
+        const hay = `${r.id} ${r.employeeId} ${r.employeeName} ${r.department} ${r.leaveType} ${r.reason}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
+}
+
+async function getLeaveRequestByIdExcel(requestId) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('LeaveRequests');
+    if (!sheet) return null;
+    let found = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || found) return;
+      if (getCellValueString(row.getCell(1)) === String(requestId).trim()) {
+        found = _normalizeLeaveRequestRow(row);
+      }
+    });
+    if (!found) return null;
+    const catMap = _readEmployeeCategoriesMap(workbook);
+    const empCategory = catMap.get(String(found.employeeId)) || found.employeeCategory || 'EXPERIENCED';
+    const balData = _computeBalanceInWorkbook(workbook, found.employeeId, empCategory, found.leaveYear);
+    return {
+      request: found,
+      balance: balData.balance,
+    };
+  });
+}
+
+async function getLeaveAuditLogsExcel({ leaveRequestId, employeeId, limit = 200 } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('LeaveAuditLogs');
+    if (!sheet) return [];
+    const logs = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const entry = _normalizeLeaveAuditRow(row);
+      if (leaveRequestId && String(entry.leaveRequestId) !== String(leaveRequestId)) return;
+      if (employeeId && String(entry.employeeId) !== String(employeeId)) return;
+      logs.push(entry);
+    });
+    logs.reverse();
+    return limit ? logs.slice(0, limit) : logs;
+  });
+}
+
+async function submitLeaveRequestAtomic({ employeeId, leaveType, duration, startDate, endDate, reason }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+
+    const userSheet = workbook.getWorksheet('Users');
+    let empUser = null;
+    if (userSheet) {
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || empUser) return;
+        if (getCellValueString(row.getCell(1)) === String(employeeId).trim()) {
+          empUser = _mapUserRow(row);
+        }
+      });
+    }
+    if (!empUser) {
+      const err = new Error('Authenticated employee profile was not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const cleanLeaveType = VALID_LEAVE_TYPES.find((t) => t.toLowerCase() === String(leaveType || '').trim().toLowerCase());
+    if (!cleanLeaveType) {
+      const err = new Error(`Leave category must be one of: ${VALID_LEAVE_TYPES.join(', ')}.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) {
+      const err = new Error('Please provide a valid reason for the leave request.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const catMap = _readEmployeeCategoriesMap(workbook);
+    const empCategory = catMap.get(String(empUser.id)) || 'EXPERIENCED';
+    const leaveYear = String(startDate || '').trim().slice(0, 4) || getTodayIstDateString().slice(0, 4);
+    const endYear = String(endDate || '').trim().slice(0, 4) || leaveYear;
+    if (leaveYear !== endYear) {
+      const err = new Error('Cross-year leave spans must be submitted as separate requests per leave year.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const policy = _resolvePolicyInWorkbook(workbook, empCategory, leaveYear);
+    const todayIst = getTodayIstDateString();
+    if (!policy.allowRetrospective && String(startDate).trim() < todayIst) {
+      const err = new Error(`Start date cannot be in the past (today in Asia/Kolkata is ${todayIst}).`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const { dateSet: holidayDatesSet } = _readHolidaySetInWorkbook(workbook, leaveYear);
+    const { duration: cleanDuration, totalDays } = computeEligibleLeaveDays({
+      startDate,
+      endDate,
+      duration,
+      holidayDatesSet,
+    });
+
+    const reqSheet = workbook.getWorksheet('LeaveRequests');
+    let overlapReq = null;
+    if (reqSheet) {
+      reqSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || overlapReq) return;
+        const r = _normalizeLeaveRequestRow(row);
+        if (
+          String(r.employeeId) === String(empUser.id) &&
+          (r.status === 'Pending' || r.status === 'Approved') &&
+          r.startDate <= endDate &&
+          r.endDate >= startDate
+        ) {
+          overlapReq = r;
+        }
+      });
+    }
+    if (overlapReq) {
+      const err = new Error(
+        `You already have a ${overlapReq.status} leave request (${overlapReq.id}) overlapping dates ${overlapReq.startDate} to ${overlapReq.endDate}.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const balData = _computeBalanceInWorkbook(workbook, empUser.id, empCategory, leaveYear);
+    if (totalDays > balData.balance.availableLeaveBalance) {
+      const err = new Error(
+        `Insufficient leave balance. Requested ${totalDays} day(s), but only ${balData.balance.availableLeaveBalance} day(s) available (Entitlement: ${balData.balance.annualEntitlementDays}, Approved: ${balData.balance.approvedLeaveDays}, Pending Reserved: ${balData.balance.pendingLeaveDays}).`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date().toISOString();
+    const requestRecord = {
+      id: `LV-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      employeeId: String(empUser.id),
+      employeeName: empUser.name,
+      employeeCategory: empCategory,
+      leaveType: cleanLeaveType,
+      duration: cleanDuration,
+      startDate: String(startDate).trim(),
+      endDate: String(endDate).trim(),
+      totalDays,
+      reason: cleanReason,
+      status: 'Pending',
+      appliedAt: nowIso,
+      reviewedBy: '',
+      reviewedAt: '',
+      adminComment: '',
+      leaveYear,
+    };
+
+    reqSheet.addRow([
+      requestRecord.id,
+      requestRecord.employeeId,
+      requestRecord.employeeName,
+      requestRecord.employeeCategory,
+      requestRecord.leaveType,
+      requestRecord.duration,
+      requestRecord.startDate,
+      requestRecord.endDate,
+      String(requestRecord.totalDays),
+      requestRecord.reason,
+      requestRecord.status,
+      requestRecord.appliedAt,
+      '',
+      '',
+      '',
+      requestRecord.leaveYear,
+    ]);
+
+    const auditLog = _appendLeaveAuditRow(workbook, {
+      leaveRequestId: requestRecord.id,
+      employeeId: requestRecord.employeeId,
+      previousStatus: 'NONE',
+      newStatus: 'Pending',
+      action: 'SUBMITTED',
+      actionBy: `${empUser.name} (EMP-${empUser.id})`,
+      comments: cleanReason,
+      balanceImpact: `-${totalDays} day(s) reserved`,
+    });
+
+    const empNotif = _appendNotificationRow(workbook, {
+      recipientRole: 'user',
+      recipientEmployeeId: empUser.id,
+      type: 'LEAVE_SUBMITTED',
+      title: 'Leave Request Submitted',
+      message: `Your ${cleanLeaveType} (${cleanDuration}, ${totalDays} day(s)) from ${requestRecord.startDate} to ${requestRecord.endDate} has been submitted with status Pending.`,
+      relatedId: requestRecord.id,
+    });
+
+    const adminNotif = _appendNotificationRow(workbook, {
+      recipientRole: 'admin',
+      recipientEmployeeId: '',
+      type: 'LEAVE_REQUEST_NEW',
+      title: 'New Leave Request Pending Review',
+      message: `${empUser.name} requested ${cleanLeaveType} (${totalDays} day(s)) for ${requestRecord.startDate} to ${requestRecord.endDate}. Status: Pending.`,
+      relatedId: requestRecord.id,
+    });
+
+    const nextBal = _computeBalanceInWorkbook(workbook, empUser.id, empCategory, leaveYear);
+    await safeWriteFile(workbook);
+
+    return {
+      request: requestRecord,
+      balance: nextBal.balance,
+      auditLog,
+      notifications: [empNotif, adminNotif].filter(Boolean),
+    };
+  });
+}
+
+async function reviewLeaveRequestAtomic({ requestId, action, adminId, adminName, adminComment = '' }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+
+    const reqSheet = workbook.getWorksheet('LeaveRequests');
+    if (!reqSheet) throw new Error('LeaveRequests sheet not found');
+
+    let targetRow = null;
+    let current = null;
+    reqSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || targetRow) return;
+      if (getCellValueString(row.getCell(1)) === String(requestId).trim()) {
+        targetRow = row;
+        current = _normalizeLeaveRequestRow(row);
+      }
+    });
+
+    if (!targetRow || !current) {
+      const err = new Error('Leave request not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (String(current.employeeId) === String(adminId)) {
+      const err = new Error('Employees cannot approve or reject their own leave request.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (current.status !== 'Pending') {
+      const err = new Error(`Leave request ${current.id} has already been ${current.status} and cannot be reviewed again.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const cleanAction = String(action || '').trim().toUpperCase();
+    const cleanComment = String(adminComment || '').trim();
+    const nowIso = new Date().toISOString();
+    const reviewerLabel = `${adminName || 'Admin'} (ID:${adminId})`;
+
+    if (cleanAction === 'REJECT') {
+      if (!cleanComment) {
+        const err = new Error('A rejection reason / admin comment is required.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      targetRow.getCell(11).value = 'Rejected';
+      targetRow.getCell(13).value = reviewerLabel;
+      targetRow.getCell(14).value = nowIso;
+      targetRow.getCell(15).value = cleanComment;
+
+      const updatedReq = _normalizeLeaveRequestRow(targetRow);
+      const auditLog = _appendLeaveAuditRow(workbook, {
+        leaveRequestId: current.id,
+        employeeId: current.employeeId,
+        previousStatus: 'Pending',
+        newStatus: 'Rejected',
+        action: 'REJECTED',
+        actionBy: reviewerLabel,
+        comments: cleanComment,
+        balanceImpact: `+${current.totalDays} day(s) reservation released`,
+      });
+
+      const empNotif = _appendNotificationRow(workbook, {
+        recipientRole: 'user',
+        recipientEmployeeId: current.employeeId,
+        type: 'LEAVE_REJECTED',
+        title: 'Leave Request Rejected',
+        message: `Your ${current.leaveType} request (${current.startDate} to ${current.endDate}, ${current.totalDays} day(s)) was Rejected. Reason: ${cleanComment}`,
+        relatedId: current.id,
+      });
+
+      const catMap = _readEmployeeCategoriesMap(workbook);
+      const empCategory = catMap.get(String(current.employeeId)) || current.employeeCategory || 'EXPERIENCED';
+      const nextBal = _computeBalanceInWorkbook(workbook, current.employeeId, empCategory, current.leaveYear);
+
+      await safeWriteFile(workbook);
+      return { request: updatedReq, balance: nextBal.balance, auditLog, notifications: [empNotif].filter(Boolean) };
+    }
+
+    if (cleanAction === 'APPROVE') {
+      // 1. Check overlapping already-approved leave
+      let approvedOverlap = null;
+      reqSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || approvedOverlap) return;
+        const r = _normalizeLeaveRequestRow(row);
+        if (
+          r.id !== current.id &&
+          String(r.employeeId) === String(current.employeeId) &&
+          r.status === 'Approved' &&
+          r.startDate <= current.endDate &&
+          r.endDate >= current.startDate
+        ) {
+          approvedOverlap = r;
+        }
+      });
+      if (approvedOverlap) {
+        const err = new Error(
+          `Cannot approve: overlaps with already Approved leave request ${approvedOverlap.id} (${approvedOverlap.startDate} to ${approvedOverlap.endDate}).`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      // 2. Revalidate available balance against entitlement inside lock
+      const catMap = _readEmployeeCategoriesMap(workbook);
+      const empCategory = catMap.get(String(current.employeeId)) || current.employeeCategory || 'EXPERIENCED';
+      const preBal = _computeBalanceInWorkbook(workbook, current.employeeId, empCategory, current.leaveYear);
+      const remainingBeforeThis = roundLeaveNum(preBal.balance.annualEntitlementDays - preBal.balance.approvedLeaveDays);
+
+      if (current.totalDays > remainingBeforeThis) {
+        const err = new Error(
+          `Cannot approve: requested ${current.totalDays} day(s) exceeds remaining entitlement balance (${remainingBeforeThis} day(s) left after ${preBal.balance.approvedLeaveDays} approved days out of ${preBal.balance.annualEntitlementDays}).`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      targetRow.getCell(11).value = 'Approved';
+      targetRow.getCell(13).value = reviewerLabel;
+      targetRow.getCell(14).value = nowIso;
+      targetRow.getCell(15).value = cleanComment || 'Approved by Administrator';
+
+      const updatedReq = _normalizeLeaveRequestRow(targetRow);
+      const auditLog = _appendLeaveAuditRow(workbook, {
+        leaveRequestId: current.id,
+        employeeId: current.employeeId,
+        previousStatus: 'Pending',
+        newStatus: 'Approved',
+        action: 'APPROVED',
+        actionBy: reviewerLabel,
+        comments: cleanComment || 'Approved by Administrator',
+        balanceImpact: `-${current.totalDays} day(s) deducted from entitlement`,
+      });
+
+      const empNotif = _appendNotificationRow(workbook, {
+        recipientRole: 'user',
+        recipientEmployeeId: current.employeeId,
+        type: 'LEAVE_APPROVED',
+        title: 'Leave Request Approved',
+        message: `Your ${current.leaveType} (${current.startDate} to ${current.endDate}, ${current.totalDays} day(s)) was Approved.`,
+        relatedId: current.id,
+      });
+
+      const nextBal = _computeBalanceInWorkbook(workbook, current.employeeId, empCategory, current.leaveYear);
+      await safeWriteFile(workbook);
+      return { request: updatedReq, balance: nextBal.balance, auditLog, notifications: [empNotif].filter(Boolean) };
+    }
+
+    const err = new Error('Review action must be APPROVE or REJECT.');
+    err.statusCode = 400;
+    throw err;
+  });
+}
+
+async function cancelLeaveRequestAtomic({ requestId, employeeId, employeeName, comment = '' }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+
+    const reqSheet = workbook.getWorksheet('LeaveRequests');
+    if (!reqSheet) throw new Error('LeaveRequests sheet not found');
+
+    let targetRow = null;
+    let current = null;
+    reqSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || targetRow) return;
+      if (getCellValueString(row.getCell(1)) === String(requestId).trim()) {
+        targetRow = row;
+        current = _normalizeLeaveRequestRow(row);
+      }
+    });
+
+    if (!targetRow || !current) {
+      const err = new Error('Leave request not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (String(current.employeeId) !== String(employeeId)) {
+      const err = new Error('Access denied: You can only cancel your own leave requests.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (current.status !== 'Pending') {
+      const err = new Error(`Only Pending leave requests can be cancelled (current status: ${current.status}).`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nowIso = new Date().toISOString();
+    const cancelReason = String(comment || '').trim() || 'Cancelled by employee';
+
+    targetRow.getCell(11).value = 'Cancelled';
+    targetRow.getCell(14).value = nowIso;
+    if (!getCellValueString(targetRow.getCell(15))) {
+      targetRow.getCell(15).value = cancelReason;
+    }
+
+    const updatedReq = _normalizeLeaveRequestRow(targetRow);
+    const auditLog = _appendLeaveAuditRow(workbook, {
+      leaveRequestId: current.id,
+      employeeId: current.employeeId,
+      previousStatus: 'Pending',
+      newStatus: 'Cancelled',
+      action: 'CANCELLED',
+      actionBy: `${employeeName || current.employeeName} (EMP-${employeeId})`,
+      comments: cancelReason,
+      balanceImpact: `+${current.totalDays} day(s) reservation released`,
+    });
+
+    const empNotif = _appendNotificationRow(workbook, {
+      recipientRole: 'user',
+      recipientEmployeeId: current.employeeId,
+      type: 'LEAVE_CANCELLED',
+      title: 'Leave Request Cancelled',
+      message: `Your ${current.leaveType} request (${current.startDate} to ${current.endDate}, ${current.totalDays} day(s)) was Cancelled and balance reservation released.`,
+      relatedId: current.id,
+    });
+
+    const adminNotif = _appendNotificationRow(workbook, {
+      recipientRole: 'admin',
+      recipientEmployeeId: '',
+      type: 'LEAVE_CANCELLED_BY_EMP',
+      title: 'Leave Request Cancelled by Employee',
+      message: `${current.employeeName} cancelled ${current.leaveType} (${current.startDate} to ${current.endDate}).`,
+      relatedId: current.id,
+    });
+
+    const catMap = _readEmployeeCategoriesMap(workbook);
+    const empCategory = catMap.get(String(current.employeeId)) || current.employeeCategory || 'EXPERIENCED';
+    const nextBal = _computeBalanceInWorkbook(workbook, current.employeeId, empCategory, current.leaveYear);
+    await safeWriteFile(workbook);
+
+    return {
+      request: updatedReq,
+      balance: nextBal.balance,
+      auditLog,
+      notifications: [empNotif, adminNotif].filter(Boolean),
+    };
+  });
+}
+
+async function getNotificationsExcel({ role, employeeId, limit = 50 } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('Notifications');
+    if (!sheet) return [];
+
+    const items = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const n = _normalizeNotificationRow(row);
+      if (role === 'admin') {
+        if (n.recipientRole === 'admin') items.push(n);
+      } else {
+        if (n.recipientRole === 'user' && String(n.recipientEmployeeId) === String(employeeId)) {
+          items.push(n);
+        }
+      }
+    });
+    items.reverse();
+    return limit ? items.slice(0, limit) : items;
+  });
+}
+
+async function markNotificationReadExcel({ id, role, employeeId }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('Notifications');
+    if (!sheet) return null;
+
+    let updated = null;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || updated) return;
+      if (getCellValueString(row.getCell(1)) === String(id).trim()) {
+        const rec = _normalizeNotificationRow(row);
+        const allowed =
+          role === 'admin'
+            ? rec.recipientRole === 'admin'
+            : rec.recipientRole === 'user' && String(rec.recipientEmployeeId) === String(employeeId);
+        if (!allowed) {
+          const err = new Error('Access denied to this notification.');
+          err.statusCode = 403;
+          throw err;
+        }
+        row.getCell(8).value = 'true';
+        updated = _normalizeNotificationRow(row);
+      }
+    });
+    if (updated) await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+async function markAllNotificationsReadExcel({ role, employeeId }) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const sheet = workbook.getWorksheet('Notifications');
+    if (!sheet) return 0;
+
+    let count = 0;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rec = _normalizeNotificationRow(row);
+      const matches =
+        role === 'admin'
+          ? rec.recipientRole === 'admin'
+          : rec.recipientRole === 'user' && String(rec.recipientEmployeeId) === String(employeeId);
+      if (matches && !rec.isRead) {
+        row.getCell(8).value = 'true';
+        count++;
+      }
+    });
+    if (count > 0) await safeWriteFile(workbook);
+    return count;
+  });
+}
+
 module.exports = {
   initExcel,
   findUserByEmail,
@@ -5096,4 +6452,21 @@ module.exports = {
   createPermanentOfficeQrRecord,
   updatePermanentOfficeQrOfficeId,
   findPermanentOfficeQrByHash,
+  getTodayIstDateString,
+  computeEligibleLeaveDays,
+  getLeavePoliciesExcel,
+  upsertLeavePolicyExcel,
+  getCompanyHolidaysExcel,
+  addCompanyHolidayExcel,
+  deleteCompanyHolidayExcel,
+  getEmployeeLeaveSummaryAndRequests,
+  getAllLeaveRequestsExcel,
+  getLeaveRequestByIdExcel,
+  getLeaveAuditLogsExcel,
+  submitLeaveRequestAtomic,
+  reviewLeaveRequestAtomic,
+  cancelLeaveRequestAtomic,
+  getNotificationsExcel,
+  markNotificationReadExcel,
+  markAllNotificationsReadExcel,
 };

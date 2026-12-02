@@ -4,6 +4,8 @@
 export const ADMIN_TAB_PATHS = {
   dashboard: '/admin/dashboard',
   attendance: '/admin/attendance',
+  leaves: '/admin/leave-management',
+  performance: '/admin/employee-performance',
   departments: '/admin/departments',
   directory: '/admin/employee-directory',
   documents: '/admin/employee-documents',
@@ -16,6 +18,8 @@ export const EMPLOYEE_TAB_PATHS = {
   tasks: '/employee/assigned-tasks',
   documents: '/employee/documents',
   attendance: '/employee/attendance',
+  leaves: '/employee/my-leaves',
+  performance: '/employee/my-performance',
 };
 
 const PATH_TO_ADMIN_TAB = {
@@ -24,6 +28,10 @@ const PATH_TO_ADMIN_TAB = {
   '/admin/dashboard': 'dashboard',
   '/admin/attendance': 'attendance',
   '/admin/attendance-logs': 'attendance',
+  '/admin/leave-management': 'leaves',
+  '/admin/leaves': 'leaves',
+  '/admin/employee-performance': 'performance',
+  '/admin/performance': 'performance',
   '/admin/departments': 'departments',
   '/admin/employee-directory': 'directory',
   '/admin/employees': 'directory',
@@ -43,6 +51,10 @@ const PATH_TO_EMPLOYEE_TAB = {
   '/employee/documents': 'documents',
   '/employee/task-documents': 'documents',
   '/employee/attendance': 'attendance',
+  '/employee/my-leaves': 'leaves',
+  '/employee/leaves': 'leaves',
+  '/employee/my-performance': 'performance',
+  '/employee/performance': 'performance',
 };
 
 export function normalizePathname(rawPath = '/') {

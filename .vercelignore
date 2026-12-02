@@ -4,6 +4,11 @@ backend/node_modules
 backend/uploads
 .env
 backend/.env
+backend/.env*
+frontend/vite-project/.env
+frontend/vite-project/.env*
+!.env.example
+!frontend/vite-project/.env.example
 .credentials.json
 backend/.credentials.json
 .oauth_state_store.json

@@ -7,6 +7,8 @@ import AttachmentManager from './AttachmentManager';
 import EmployeeProfileModal from './EmployeeProfileModal';
 import DepartmentsView from './DepartmentsView';
 import AdminAttendanceLocationPanel from './AdminAttendanceLocationPanel';
+import AdminLeaveManagementPanel from './AdminLeaveManagementPanel';
+import AdminPerformancePanel from './AdminPerformancePanel';
 import HrdCategoryFormFields, {
   createEmptyInternDetails,
   createEmptyCompany,
@@ -91,6 +93,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
   const [submissionSearch, setSubmissionSearch] = useState('');
 
   // Admin Credentials Modal State
+  const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [adminName, setAdminName] = useState(adminUser?.name || 'System Admin');
   const [adminEmail, setAdminEmail] = useState(adminUser?.email || 'admin@company.com');
@@ -285,6 +288,17 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     }
   };
 
+  const fetchPendingLeavesCount = () => {
+    axios
+      .get(`${API_BASE_URL}/admin/leaves?status=Pending`)
+      .then((res) => {
+        if (res.data?.summary) {
+          setPendingLeavesCount(res.data.summary.pendingRequests || 0);
+        }
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     fetchTasks();
     fetchAttachments();
@@ -292,6 +306,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     fetchAttendanceLogs();
     fetchDepartments();
     fetchDriveStatus();
+    fetchPendingLeavesCount();
 
     socket.connect();
     socket.emit('join_room', { role: 'admin' });
@@ -330,11 +345,16 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       fetchUserModules();
     });
 
+    socket.on('leave_updated', () => {
+      fetchPendingLeavesCount();
+    });
+
     return () => {
       socket.off('task_assigned');
       socket.off('status_updated');
       socket.off('user_modules_updated');
       socket.off('departments_updated');
+      socket.off('leave_updated');
       socket.disconnect();
     };
   }, []);
@@ -709,6 +729,27 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
             <button
               type="button"
+              className={`sidebar-nav-item ${activeTab === 'leaves' ? 'active' : ''}`}
+              onClick={() => setActiveTab('leaves')}
+            >
+              <span className="nav-label">Leave Management</span>
+              {pendingLeavesCount > 0 && (
+                <span className="nav-badge orange" title={`${pendingLeavesCount} pending leave request(s)`}>
+                  {pendingLeavesCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`sidebar-nav-item ${activeTab === 'performance' ? 'active' : ''}`}
+              onClick={() => setActiveTab('performance')}
+            >
+              <span className="nav-label">Employee Performance</span>
+            </button>
+
+            <button
+              type="button"
               className={`sidebar-nav-item ${activeTab === 'departments' ? 'active' : ''}`}
               onClick={() => setActiveTab('departments')}
             >
@@ -800,6 +841,8 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             <h1 className="topbar-page-title">
               {activeTab === 'dashboard' && 'Operations Dashboard'}
               {activeTab === 'attendance' && 'Employee Attendance & Activity Logs'}
+              {activeTab === 'leaves' && 'Leave Management & Approvals'}
+              {activeTab === 'performance' && 'Employee Monthly Performance Tracking'}
               {activeTab === 'departments' && 'Departments & Organizational Documents'}
               {activeTab === 'directory' && 'Enterprise Employee Directory'}
               {activeTab === 'documents' && 'Secure Employee Documents & Cloud Storage'}
@@ -1227,6 +1270,26 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             {/* Real GPS + Rotating QR, Office Timings, KPIs, Daily Classification Dashboard & Audit Log */}
             <AdminAttendanceLocationPanel />
           </div>
+        )}
+
+        {/* ---------------------------------------------------
+            VIEW B1: LEAVE MANAGEMENT VIEW
+        ---------------------------------------------------- */}
+        {activeTab === 'leaves' && (
+          <AdminLeaveManagementPanel
+            onLeavesChanged={(sum) => {
+              if (sum && typeof sum.pendingRequests === 'number') {
+                setPendingLeavesCount(sum.pendingRequests);
+              }
+            }}
+          />
+        )}
+
+        {/* ---------------------------------------------------
+            VIEW B1B: EMPLOYEE PERFORMANCE TRACKING VIEW
+        ---------------------------------------------------- */}
+        {activeTab === 'performance' && (
+          <AdminPerformancePanel departments={departments} />
         )}
 
         {/* ---------------------------------------------------
