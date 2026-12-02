@@ -28,19 +28,8 @@ class EmailService {
     const smtpCfg = this.getSmtpConfig();
     if (smtpCfg.configured) {
       try {
-        this.transporter = nodemailer.createTransport({
-          host: smtpCfg.host,
-          port: smtpCfg.port,
-          secure: smtpCfg.secure,
-          auth: {
-            user: smtpCfg.user,
-            pass: smtpCfg.pass,
-          },
-          connectionTimeout: 15000,
-          greetingTimeout: 15000,
-          socketTimeout: 20000,
-        });
-        console.log(`[EmailService] Gmail SMTP transporter ready (${smtpCfg.host}:${smtpCfg.port}, secure=${smtpCfg.secure})`);
+        this.transporter = this._createSmtpTransport(smtpCfg);
+        console.log(`[EmailService] Gmail SMTP transporter ready (${smtpCfg.host}:${smtpCfg.port}, secure=${smtpCfg.secure}, family=4)`);
       } catch (err) {
         console.error('[EmailService] Failed to initialize Gmail SMTP transporter:', this.sanitizeError(err));
         this.transporter = null;
@@ -75,23 +64,37 @@ class EmailService {
     return { host, port, secure, user, pass, fromName, configured };
   }
 
+  _createSmtpTransport(cfg, overrides = {}) {
+    const port = overrides.port ?? cfg.port;
+    const secure = overrides.secure ?? (port === 465 ? true : cfg.secure);
+    return nodemailer.createTransport({
+      host: cfg.host,
+      port,
+      secure,
+      pool: false,
+      requireTLS: overrides.requireTLS ?? (!secure && port === 587),
+      family: 4, // Force IPv4 DNS resolution to avoid Node 20 IPv6 blackhole timeouts
+      auth: {
+        user: cfg.user,
+        pass: cfg.pass,
+      },
+      tls: {
+        servername: cfg.host,
+      },
+      dnsTimeout: 5000,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
+    });
+  }
+
   getSmtpTransporter() {
     const cfg = this.getSmtpConfig();
     if (!cfg.configured) return null;
-    if (
-      !this.transporter ||
-      this._lastSmtpSig !== `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`
-    ) {
-      this.transporter = nodemailer.createTransport({
-        host: cfg.host,
-        port: cfg.port,
-        secure: cfg.secure,
-        auth: { user: cfg.user, pass: cfg.pass },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
-      });
-      this._lastSmtpSig = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`;
+    const sig = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`;
+    if (!this.transporter || this._lastSmtpSig !== sig) {
+      this.transporter = this._createSmtpTransport(cfg);
+      this._lastSmtpSig = sig;
     }
     return { transporter: this.transporter, config: cfg };
   }
@@ -99,10 +102,24 @@ class EmailService {
   sanitizeError(err) {
     let msg = String(err?.message || err || 'Unknown SMTP error');
     const pass = (process.env.SMTP_APP_PASSWORD || '').trim();
+    const user = (process.env.SMTP_USER || '').trim();
     if (pass) {
       msg = msg.split(pass).join('***').split(pass.replace(/\s+/g, '')).join('***');
     }
+    if (user && msg.includes(user)) {
+      msg = msg.split(user).join('[SMTP_USER]');
+    }
     return msg;
+  }
+
+  _isConnectionFailure(err) {
+    const code = String(err?.code || '').toUpperCase();
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      ['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'EHOSTUNREACH', 'ESOCKET', 'EDNS'].includes(code) ||
+      msg.includes('timeout') ||
+      msg.includes('timed out')
+    );
   }
 
   /**
@@ -297,16 +314,53 @@ AIMV Tech HR Team`;
     });
 
     const fromHeader = `"${smtp.config.fromName.replace(/"/g, '')}" <${smtp.config.user}>`;
+    const mailPayload = {
+      from: fromHeader,
+      to: recipient,
+      subject,
+      html,
+      text,
+    };
+
+    const attemptSend = async (transport, portLabel) => {
+      console.log(`[EmailService] Sending activation email via Gmail SMTP (${smtp.config.host}:${portLabel}) to: ${recipient}`);
+      const info = await transport.sendMail(mailPayload);
+      const accepted = Array.isArray(info?.accepted) ? info.accepted : [];
+      if (accepted.length === 0) {
+        throw new Error('SMTP server did not accept the recipient address.');
+      }
+      return info;
+    };
+
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const activeTransport = isServerless ? this._createSmtpTransport(smtp.config) : smtp.transporter;
 
     try {
-      console.log(`[EmailService] Sending activation email via Gmail SMTP (${smtp.config.host}:${smtp.config.port}) to: ${recipient}`);
-      const info = await smtp.transporter.sendMail({
-        from: fromHeader,
-        to: recipient,
-        subject,
-        html,
-        text,
-      });
+      let info;
+      try {
+        info = await attemptSend(activeTransport, smtp.config.port);
+      } catch (primaryErr) {
+        // Retry once via Gmail STARTTLS port 587 ONLY if primary port timed out/unreachable (never retry auth errors)
+        if (this._isConnectionFailure(primaryErr) && smtp.config.port !== 587) {
+          console.warn(
+            `[EmailService] Primary SMTP port ${smtp.config.port} failed (${primaryErr.code || primaryErr.message}). Trying STARTTLS fallback port 587...`
+          );
+          const fallbackTransport = this._createSmtpTransport(smtp.config, {
+            port: 587,
+            secure: false,
+            requireTLS: true,
+          });
+          try {
+            info = await attemptSend(fallbackTransport, 587);
+          } finally {
+            try {
+              fallbackTransport.close();
+            } catch (_) {}
+          }
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const messageId = info?.messageId || null;
       const accepted = Array.isArray(info?.accepted) ? info.accepted : [];
@@ -329,12 +383,29 @@ AIMV Tech HR Team`;
       };
     } catch (err) {
       const safeError = this.sanitizeError(err);
-      console.error(`[EmailService] Gmail SMTP delivery error for ${recipient}:`, safeError);
+      const isTimeout = this._isConnectionFailure(err);
+      const isRenderFreeEnv = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+
+      console.error(
+        `[EmailService] Gmail SMTP delivery error for ${recipient} (code=${err?.code || 'N/A'}, command=${err?.command || 'N/A'}):`,
+        safeError
+      );
+
+      let userMessage = safeError;
+      if (isTimeout && isRenderFreeEnv) {
+        userMessage =
+          'Gmail SMTP connection timed out on ports 465 and 587. Render Free Tier blocks outbound SMTP ports (25, 465, 587).';
+      } else if (isTimeout) {
+        userMessage = `Gmail SMTP connection timed out (${safeError}). Check network firewall rules for ports 465/587.`;
+      }
+
       return {
         success: false,
         status: 'Failed',
         provider: 'gmail_smtp',
-        error: safeError,
+        isConnectionTimeout: isTimeout,
+        errorCode: err?.code || null,
+        error: userMessage,
         recipient,
         sender: smtp.config.user,
         subject,
@@ -342,24 +413,31 @@ AIMV Tech HR Team`;
         portalUrl,
         timestamp: new Date().toISOString(),
       };
+    } finally {
+      if (isServerless && activeTransport) {
+        try {
+          activeTransport.close();
+        } catch (_) {}
+      }
     }
   }
 
   getClient() {
-    if (!this.resendClient && process.env.RESEND_API_KEY) {
+    if (!process.env.RESEND_API_KEY) {
+      return null;
+    }
+    if (!this.resendClient) {
       this.initClients();
     }
     return this.resendClient;
   }
 
   isConfigured() {
-    return Boolean(this.getSmtpConfig().configured || this.getClient());
+    return Boolean(this.getSmtpConfig().configured);
   }
 
   getProvider() {
-    if (this.getSmtpConfig().configured) return 'gmail_smtp';
-    if (this.getClient()) return 'resend';
-    return 'none';
+    return this.getSmtpConfig().configured ? 'gmail_smtp' : 'none';
   }
 
   getFrontendBaseUrl(req = null) {
@@ -535,6 +613,76 @@ AIMV Tech HR Team`;
 </html>`;
   }
 
+  async sendViaResendFallback({ client, personalEmail, subject, html, text, activationLink }) {
+    const from =
+      process.env.EMAIL_FROM ||
+      process.env.RESEND_FROM ||
+      'AIMV Tech <onboarding@resend.dev>';
+    try {
+      console.log(`[EmailService] Dispatching activation email via Resend HTTPS fallback to: ${personalEmail} (From: ${from})`);
+      const { data, error } = await client.emails.send({
+        from,
+        to: personalEmail,
+        subject,
+        html,
+        text,
+      });
+
+      if (error) {
+        console.error('[EmailService] Resend API Error Response:', error);
+        let userFriendlyError = error.message;
+        if (error.message?.includes('validation_error') && from.includes('resend.dev')) {
+          userFriendlyError = `Resend test domain (onboarding@resend.dev) can only send to your verified Resend account email. To deliver to ${personalEmail}, verify your custom domain in Resend.`;
+        }
+        return {
+          success: false,
+          status: 'Failed',
+          provider: 'resend',
+          error: userFriendlyError,
+          recipient: personalEmail,
+          sender: from,
+          subject,
+          activationLink,
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      console.log(`[EmailService] Resend accepted email. ID: ${data?.id}`);
+      let rfcMessageId = null;
+      try {
+        const detail = await client.emails.get(data.id);
+        rfcMessageId = detail?.data?.message_id || null;
+      } catch (_) {}
+
+      return {
+        success: true,
+        status: 'Accepted',
+        provider: 'resend',
+        emailId: data?.id,
+        messageId: rfcMessageId || data?.id,
+        rfcMessageId,
+        recipient: personalEmail,
+        sender: from,
+        subject,
+        activationLink,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (err) {
+      console.error('[EmailService] Resend API Exception:', this.sanitizeError(err));
+      return {
+        success: false,
+        status: 'Failed',
+        provider: 'resend',
+        error: this.sanitizeError(err),
+        recipient: personalEmail,
+        sender: from,
+        subject,
+        activationLink,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
   /**
    * Dispatches the account activation email to the employee's personal email address.
    * Primary provider: Gmail SMTP via Nodemailer.
@@ -555,7 +703,7 @@ AIMV Tech HR Team`;
       throw new Error('Personal email address is required for onboarding activation email delivery.');
     }
 
-    // 0. Primary Provider: Gmail SMTP via Nodemailer
+    // Primary & exclusive provider: Gmail SMTP via Nodemailer
     if (this.getSmtpConfig().configured) {
       return this.sendActivationEmailViaGmailSmtp({
         employeeName,
@@ -570,110 +718,18 @@ AIMV Tech HR Team`;
       });
     }
 
-    const client = this.getClient();
     const portalUrl = this.getFrontendBaseUrl(req);
     const activationLink = buildActivationUrl({ req, portalUrl, activationToken });
+    const subject = 'Welcome to AIMV Tech – Activate Your Employee Account';
 
-    const subject = `Activate Your ${companyName} Account – ${employeeName}`;
-    const html = this.generateAimvActivationHtml({
-      employeeName,
-      employeeId: employeeId || `EMP-${username || 'NEW'}`,
-      employeeEmail: officialEmail || personalEmail,
-      activationUrl: activationLink,
-      portalUrl,
-    });
-    const text = this.generateAimvActivationText({
-      employeeName,
-      employeeId: employeeId || `EMP-${username || 'NEW'}`,
-      employeeEmail: officialEmail || personalEmail,
-      activationUrl: activationLink,
-      portalUrl,
-    });
-
-    const from =
-      process.env.EMAIL_FROM ||
-      process.env.RESEND_FROM ||
-      `AIMV Tech <onboarding@resend.dev>`;
-
-    // 1. Secondary Fallback: Resend Delivery
-    if (client) {
-      try {
-        console.log(`[EmailService] Dispatching activation email via Resend to: ${personalEmail} (From: ${from})`);
-        const { data, error } = await client.emails.send({
-          from,
-          to: personalEmail,
-          subject,
-          html,
-          text,
-        });
-
-        if (error) {
-          console.error('[EmailService] Resend API Error Response:', error);
-          let userFriendlyError = error.message;
-          if (error.message?.includes('validation_error') && from.includes('resend.dev')) {
-            userFriendlyError = `Resend test domain (onboarding@resend.dev) can only send to your verified Resend account email. To deliver to ${personalEmail}, verify your custom domain in Resend.`;
-          }
-          return {
-            success: false,
-            status: 'Failed',
-            provider: 'resend',
-            error: userFriendlyError,
-            rawError: error,
-            recipient: personalEmail,
-            sender: from,
-            subject,
-            activationLink,
-            timestamp: new Date().toISOString(),
-          };
-        }
-
-        console.log(`[EmailService] Resend accepted email. ID: ${data?.id}`);
-
-        // Fetch detailed email metadata from Resend to capture RFC Message-ID
-        let rfcMessageId = null;
-        try {
-          const detail = await client.emails.get(data.id);
-          rfcMessageId = detail?.data?.message_id || null;
-        } catch (_) {}
-
-        return {
-          success: true,
-          status: 'Accepted',
-          provider: 'resend',
-          emailId: data?.id,
-          messageId: rfcMessageId || data?.id,
-          rfcMessageId,
-          recipient: personalEmail,
-          sender: from,
-          subject,
-          activationLink,
-          timestamp: new Date().toISOString(),
-        };
-      } catch (err) {
-        console.error('[EmailService] Resend API Exception:', err.message);
-        return {
-          success: false,
-          status: 'Failed',
-          provider: 'resend',
-          error: err.message,
-          recipient: personalEmail,
-          sender: from,
-          subject,
-          activationLink,
-          timestamp: new Date().toISOString(),
-        };
-      }
-    }
-
-    // 2. Neither provider configured
     console.error('[EmailService] Email delivery failed: SMTP_USER and SMTP_APP_PASSWORD are not configured.');
     return {
       success: false,
       status: 'Failed',
-      provider: 'none',
+      provider: 'gmail_smtp',
       error: 'Gmail SMTP credentials (SMTP_USER and SMTP_APP_PASSWORD) are missing or incomplete.',
       recipient: personalEmail,
-      sender: from,
+      sender: 'noreply',
       subject,
       activationLink,
       timestamp: new Date().toISOString(),

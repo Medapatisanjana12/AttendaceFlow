@@ -1,9 +1,12 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const googleDriveService = require('./googleDriveService');
 const supabaseStorageService = require('./supabaseStorageService');
+
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 class CloudStorageService {
   constructor() {
@@ -37,7 +40,9 @@ class CloudStorageService {
    * Root directory for private cloud storage fallback (excluded from public static files).
    */
   getPrivateStorageDir() {
-    const dir = path.join(__dirname, 'uploads', 'cloud_storage');
+    const dir = IS_SERVERLESS
+      ? path.join(os.tmpdir(), 'workly_uploads', 'cloud_storage')
+      : path.join(__dirname, 'uploads', 'cloud_storage');
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }

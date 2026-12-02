@@ -1,8 +1,10 @@
 const { google } = require('googleapis');
 const { Readable } = require('stream');
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 class GoogleDriveService {
@@ -75,10 +77,17 @@ class GoogleDriveService {
   }
 
   getRedirectUri() {
-    return (
-      process.env.GOOGLE_REDIRECT_URI ||
-      'http://localhost:5000/api/google-drive/callback'
-    );
+    if (process.env.GOOGLE_REDIRECT_URI) {
+      return process.env.GOOGLE_REDIRECT_URI;
+    }
+    const base =
+      process.env.FRONTEND_URL ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '');
+    if (base) {
+      return `${base.replace(/\/+$/, '')}/api/google-drive/callback`;
+    }
+    return 'http://localhost:5000/api/google-drive/callback';
   }
 
   getOAuth2Client() {
@@ -713,7 +722,9 @@ class GoogleDriveService {
   // --- LOCAL MOCK STORAGE FALLBACK (For offline/testing resilience) ---
 
   getMockStorageDir() {
-    const dir = path.join(__dirname, 'uploads', 'google_drive_storage');
+    const dir = IS_SERVERLESS
+      ? path.join(os.tmpdir(), 'workly_uploads', 'google_drive_storage')
+      : path.join(__dirname, 'uploads', 'google_drive_storage');
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }

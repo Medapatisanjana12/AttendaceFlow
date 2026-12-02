@@ -26,6 +26,19 @@ function isValidPhone(val) {
   return digits.length >= 7 && digits.length <= 15;
 }
 
+function validateSensitiveAndCompensation(personalDetails = {}, internDetails = {}) {
+  const pan = String(personalDetails.panNumber || '').trim().toUpperCase();
+  const aadhaar = String(personalDetails.aadhaarNumber || '').replace(/\s/g, '');
+  if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) throw new Error('PAN number format is invalid.');
+  if (aadhaar && !/^\d{12}$/.test(aadhaar)) throw new Error('Aadhaar number must contain exactly 12 digits.');
+  for (const [label, value] of [['Salary', personalDetails.salary], ['Stipend', internDetails.stipend]]) {
+    if (value !== undefined && value !== null && value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0)) throw new Error(`${label} must be a non-negative number.`);
+  }
+  for (const [label, value] of [['Contact number', personalDetails.contactNumber], ["Father's contact number", internDetails.fatherContact], ["Mother's contact number", internDetails.motherContact]]) {
+    if (value && !isValidPhone(value)) throw new Error(`${label} format is invalid.`);
+  }
+}
+
 class HrdProfileService {
   validateCategoryPayload({
     employeeCategory = 'EXPERIENCED',
@@ -36,40 +49,20 @@ class HrdProfileService {
     requireFullCategoryFields = false,
   }) {
     const category = String(employeeCategory || 'EXPERIENCED').toUpperCase() === 'INTERN' ? 'INTERN' : 'EXPERIENCED';
+    validateSensitiveAndCompensation(personalDetails, internDetails);
 
     if (category === 'INTERN') {
-      const hasAnyInternInput =
-        requireFullCategoryFields ||
-        Boolean(
-          internDetails.fatherName ||
-            internDetails.fatherContact ||
-            internDetails.motherName ||
-            internDetails.motherContact ||
-            internDetails.collegeName ||
-            internDetails.course ||
-            internDetails.internshipStartDate
-        );
-
-      if (hasAnyInternInput) {
-        if (!String(internDetails.fatherName || '').trim()) throw new Error("Intern's Father's Name is required.");
-        if (!isValidPhone(internDetails.fatherContact)) throw new Error("Valid Father's Contact Number is required.");
+      {
         if (internDetails.fatherEmail && !isValidEmail(internDetails.fatherEmail)) {
           throw new Error("Father's optional email address is invalid.");
         }
 
-        if (!String(internDetails.motherName || '').trim()) throw new Error("Intern's Mother's Name is required.");
-        if (!isValidPhone(internDetails.motherContact)) throw new Error("Valid Mother's Contact Number is required.");
         if (internDetails.motherEmail && !isValidEmail(internDetails.motherEmail)) {
           throw new Error("Mother's optional email address is invalid.");
         }
 
-        if (!String(internDetails.collegeName || '').trim()) throw new Error('College Name is required for Intern employees.');
-        if (!String(internDetails.course || '').trim()) throw new Error('Degree / Course is required for Intern employees.');
         if (internDetails.collegeContact && !isValidPhone(internDetails.collegeContact)) {
           throw new Error('College contact number format is invalid.');
-        }
-        if (!String(internDetails.internshipStartDate || '').trim()) {
-          throw new Error('Internship Start Date is required.');
         }
         if (
           internDetails.internshipStartDate &&
@@ -133,6 +126,15 @@ class HrdProfileService {
         date_of_birth: profile.dateOfBirth || '',
         gender: profile.gender || '',
         residential_address: profile.residentialAddress || '',
+        current_address: profile.currentAddress || profile.residentialAddress || '',
+        permanent_address: profile.permanentAddress || profile.residentialAddress || '',
+        college_id: profile.collegeId || '',
+        college_name: profile.collegeName || '',
+        university_name: profile.universityName || '',
+        pan_number: profile.panNumber || '',
+        aadhaar_number: profile.aadhaarNumber || '',
+        salary: profile.salary === '' ? null : profile.salary ?? null,
+        employment_type: profile.employmentType || '',
         reporting_manager: profile.reportingManager || '',
         updated_at: profile.updatedAt || new Date().toISOString(),
       });
@@ -156,6 +158,7 @@ class HrdProfileService {
           college_contact: internDetails.collegeContact || '',
           internship_start_date: internDetails.internshipStartDate || '',
           internship_end_date: internDetails.internshipEndDate || '',
+          stipend: internDetails.stipend === '' ? null : internDetails.stipend ?? null,
           assigned_department: internDetails.assignedDepartment || '',
           reporting_manager: internDetails.reportingManager || '',
           internship_role: internDetails.internshipRole || '',
@@ -302,13 +305,24 @@ class HrdProfileService {
       contactNumber: user.contactNumber || '',
       department: user.department || 'IT',
       position: user.position || '',
-      joiningDate: user.joiningDate || '',
+      joiningDate: prof.employeeCategory === 'INTERN' && internDetails?.internshipStartDate ? internDetails.internshipStartDate : user.joiningDate || '',
       accountStatus: user.accountStatus || 'Active',
       employeeCategory: prof.employeeCategory || 'EXPERIENCED',
       personalDetails: {
         dateOfBirth: prof.dateOfBirth || '',
+        dateOfJoining: prof.employeeCategory === 'INTERN' && internDetails?.internshipStartDate ? internDetails.internshipStartDate : user.joiningDate || '',
         gender: prof.gender || '',
         residentialAddress: prof.residentialAddress || '',
+        currentAddress: prof.currentAddress || prof.residentialAddress || '',
+        permanentAddress: prof.permanentAddress || prof.residentialAddress || '',
+        collegeId: prof.collegeId || '',
+        panNumber: prof.panNumber || '',
+        aadhaarNumber: prof.aadhaarNumber || '',
+        salary: prof.salary ?? '',
+        employmentType: prof.employmentType || '',
+        collegeName: prof.collegeName || internDetails?.collegeName || '',
+        universityName: prof.universityName || internDetails?.universityName || '',
+        contactNumber: user.contactNumber || '',
         reportingManager: prof.reportingManager || '',
       },
       internDetails: internDetails || null,
@@ -323,6 +337,7 @@ class HrdProfileService {
   async saveEmployeeCategoryProfile({
     employeeId,
     employeeCategory,
+    employeeDetails = {},
     personalDetails = {},
     internDetails = {},
     previousCompanies = [],
@@ -335,6 +350,7 @@ class HrdProfileService {
     if (!user) throw new Error('Employee not found.');
 
     const empId = String(user.id);
+    validateSensitiveAndCompensation({ ...personalDetails, contactNumber: employeeDetails.contactNumber || personalDetails.contactNumber }, internDetails);
     const category = this.validateCategoryPayload({
       employeeCategory,
       personalDetails,
@@ -344,10 +360,13 @@ class HrdProfileService {
       requireFullCategoryFields,
     });
 
-    if (personalDetails.contactNumber || personalDetails.personalEmail) {
+    if (employeeDetails.contactNumber || personalDetails.contactNumber || personalDetails.personalEmail || employeeDetails.department || employeeDetails.position || employeeDetails.joiningDate) {
       await updateUser(empId, {
-        ...(personalDetails.contactNumber ? { contactNumber: String(personalDetails.contactNumber).trim() } : {}),
+        ...((employeeDetails.contactNumber || personalDetails.contactNumber) ? { contactNumber: String(employeeDetails.contactNumber || personalDetails.contactNumber).trim() } : {}),
         ...(personalDetails.personalEmail ? { personalEmail: String(personalDetails.personalEmail).trim().toLowerCase() } : {}),
+        ...(employeeDetails.department ? { department: employeeDetails.department } : {}),
+        ...(employeeDetails.position !== undefined ? { position: employeeDetails.position } : {}),
+        ...(employeeDetails.joiningDate ? { joiningDate: employeeDetails.joiningDate } : {}),
       });
     }
 
@@ -357,6 +376,15 @@ class HrdProfileService {
       dateOfBirth: personalDetails.dateOfBirth || '',
       gender: personalDetails.gender || '',
       residentialAddress: personalDetails.residentialAddress || '',
+      currentAddress: personalDetails.currentAddress || personalDetails.residentialAddress || '',
+      permanentAddress: personalDetails.permanentAddress || personalDetails.residentialAddress || '',
+      collegeId: personalDetails.collegeId || '',
+      collegeName: personalDetails.collegeName || '',
+      universityName: personalDetails.universityName || '',
+      panNumber: String(personalDetails.panNumber || '').trim().toUpperCase(),
+      aadhaarNumber: String(personalDetails.aadhaarNumber || '').replace(/\s/g, ''),
+      salary: personalDetails.salary === '' ? '' : personalDetails.salary ?? '',
+      employmentType: personalDetails.employmentType || '',
       reportingManager:
         personalDetails.reportingManager ||
         (category === 'INTERN' ? internDetails.reportingManager : '') ||
@@ -371,6 +399,7 @@ class HrdProfileService {
     if (category === 'INTERN') {
       savedIntern = await saveInternDetailsRecord(empId, {
         ...internDetails,
+        internshipStartDate: internDetails.internshipStartDate || employeeDetails.joiningDate || user.joiningDate || '',
         assignedDepartment: internDetails.assignedDepartment || user.department || 'IT',
       });
     } else {

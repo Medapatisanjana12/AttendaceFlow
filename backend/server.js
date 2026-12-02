@@ -1,5 +1,8 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 // Load local .env before initializing services (host env vars stay protected; later lines in .env override earlier duplicates)
 const envPath = path.join(__dirname, '.env');
@@ -49,6 +52,7 @@ const {
   findUserByNameOrEmail,
   findUserById,
   findUserByActivationToken,
+  consumeActivationTokenAndActivate,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,
@@ -91,12 +95,18 @@ const {
 } = require('./excelservice');
 
 // Secure credential storage (isolated from tasks.xlsx to prevent workbook locking)
-const CREDENTIALS_FILE = path.join(__dirname, '.credentials.json');
+const BUNDLED_CREDENTIALS_FILE = path.join(__dirname, '.credentials.json');
+const CREDENTIALS_FILE = IS_SERVERLESS
+  ? path.join(os.tmpdir(), '.credentials.json')
+  : BUNDLED_CREDENTIALS_FILE;
 
 function loadStoredCredentials() {
-  if (fs.existsSync(CREDENTIALS_FILE)) {
+  const credSource = fs.existsSync(CREDENTIALS_FILE)
+    ? CREDENTIALS_FILE
+    : (fs.existsSync(BUNDLED_CREDENTIALS_FILE) ? BUNDLED_CREDENTIALS_FILE : null);
+  if (credSource) {
     try {
-      const raw = fs.readFileSync(CREDENTIALS_FILE, 'utf8');
+      const raw = fs.readFileSync(credSource, 'utf8');
       const data = JSON.parse(raw);
       if (data.GOOGLE_CLIENT_ID && !process.env.GOOGLE_CLIENT_ID) {
         process.env.GOOGLE_CLIENT_ID = data.GOOGLE_CLIENT_ID;
@@ -120,7 +130,13 @@ function loadStoredCredentials() {
 
   // Ensure deterministic default redirect URI if not set
   if (!process.env.GOOGLE_REDIRECT_URI) {
-    process.env.GOOGLE_REDIRECT_URI = 'http://localhost:5000/api/google-drive/callback';
+    const deployedBase =
+      process.env.FRONTEND_URL ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '');
+    process.env.GOOGLE_REDIRECT_URI = deployedBase
+      ? `${deployedBase.replace(/\/+$/, '')}/api/google-drive/callback`
+      : 'http://localhost:5000/api/google-drive/callback';
   }
 }
 loadStoredCredentials();
@@ -137,7 +153,7 @@ function persistCredentials({ clientId, clientSecret, redirectUri, rootFolderId,
     if (fs.existsSync(CREDENTIALS_FILE)) {
       try {
         existing = JSON.parse(fs.readFileSync(CREDENTIALS_FILE, 'utf8'));
-      } catch (_) {}
+      } catch (_) { }
     }
     const updated = {
       ...existing,
@@ -151,6 +167,10 @@ function persistCredentials({ clientId, clientSecret, redirectUri, rootFolderId,
     fs.writeFileSync(CREDENTIALS_FILE, JSON.stringify(updated, null, 2), 'utf8');
   } catch (err) {
     console.warn('[server] Could not save .credentials.json:', err.message);
+  }
+
+  if (IS_SERVERLESS) {
+    return;
   }
 
   try {
@@ -246,11 +266,62 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-const uploadsDir = path.join(__dirname, 'uploads');
+const uploadsDir = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'workly_uploads')
+  : path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 app.use('/uploads', express.static(uploadsDir));
+
+// Ensure Excel/Supabase workbook initialization runs before any API route on serverless cold starts
+let serverInitPromise = null;
+function ensureServerInitialized() {
+  if (!serverInitPromise) {
+    serverInitPromise = initExcel()
+      .then(async () => {
+        loadStoredCredentials();
+        try {
+          if (!process.env.GOOGLE_REFRESH_TOKEN) {
+            const refreshToken = await getSetting('GOOGLE_REFRESH_TOKEN');
+            if (refreshToken) process.env.GOOGLE_REFRESH_TOKEN = refreshToken;
+          }
+          if (!process.env.GOOGLE_CLIENT_ID) {
+            const clientId = await getSetting('GOOGLE_CLIENT_ID');
+            if (clientId) process.env.GOOGLE_CLIENT_ID = clientId;
+          }
+          if (!process.env.GOOGLE_CLIENT_SECRET) {
+            const clientSecret = await getSetting('GOOGLE_CLIENT_SECRET');
+            if (clientSecret) process.env.GOOGLE_CLIENT_SECRET = clientSecret;
+          }
+          if (!process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID) {
+            const rootFolderId = await getSetting('GOOGLE_DRIVE_ROOT_FOLDER_ID');
+            if (rootFolderId) process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID = rootFolderId;
+          }
+          if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REFRESH_TOKEN) {
+            googleDriveService.initClient();
+          }
+        } catch (err) {
+          console.warn('[server] Error checking stored Google settings:', err.message);
+        }
+      })
+      .catch((err) => {
+        serverInitPromise = null;
+        throw err;
+      });
+  }
+  return serverInitPromise;
+}
+
+app.use(async (req, res, next) => {
+  if (req.path.startsWith('/assets/')) return next();
+  try {
+    await ensureServerInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // --- MULTER CONFIGURATION FOR ATTACHMENT UPLOADS ---
 const storage = multer.memoryStorage();
@@ -473,7 +544,7 @@ app.patch('/api/tasks/:id', async (req, res) => {
   }
 });
 
-app.post('/api/upload', (req, res) => {
+app.post('/api/upload', async (req, res) => {
   try {
     const { fileName, fileData } = req.body;
     if (!fileName || !fileData) {
@@ -481,16 +552,58 @@ app.post('/api/upload', (req, res) => {
     }
 
     const base64Data = fileData.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(base64Data, 'base64');
     const cleanFileName = `${Date.now()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const filePath = path.join(uploadsDir, cleanFileName);
 
-    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+    fs.writeFileSync(filePath, buffer);
+
+    // Mirror temporary uploads into Supabase Storage so serverless invocations share uploaded files cleanly
+    if (supabaseClientManager.isConfigured()) {
+      const client = supabaseClientManager.getClient();
+      if (client) {
+        const ext = path.extname(cleanFileName).toLowerCase();
+        const mimeMap = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
+        await client.storage
+          .from(supabaseStorageService.BUCKET_EMPLOYEE_DOCS)
+          .upload(`_uploads/${cleanFileName}`, buffer, {
+            contentType: mimeMap[ext] || 'application/octet-stream',
+            upsert: true,
+          })
+          .catch((err) => console.warn('[upload] Cloud upload fallback notice:', err.message));
+      }
+    }
 
     const fileUrl = `/uploads/${cleanFileName}`;
     res.json({ url: fileUrl, fileName: cleanFileName });
   } catch (err) {
     console.error('File upload error:', err);
     res.status(500).json({ error: 'Failed to upload document' });
+  }
+});
+
+// Fallback download handler for /uploads/:fileName across serverless cold starts
+app.get('/uploads/:fileName', async (req, res) => {
+  try {
+    const safeName = path.basename(req.params.fileName || '');
+    if (!safeName) return res.status(404).send('File not found');
+    const diskPath = path.join(uploadsDir, safeName);
+    if (fs.existsSync(diskPath)) {
+      return res.sendFile(diskPath);
+    }
+    const client = supabaseClientManager.getClient();
+    if (client) {
+      const { data, error } = await client.storage
+        .from(supabaseStorageService.BUCKET_EMPLOYEE_DOCS)
+        .download(`_uploads/${safeName}`);
+      if (!error && data) {
+        const buf = Buffer.from(await data.arrayBuffer());
+        return res.send(buf);
+      }
+    }
+    return res.status(404).send('File not found');
+  } catch {
+    return res.status(404).send('File not found');
   }
 });
 
@@ -523,10 +636,15 @@ app.post('/api/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email/username or password' });
     }
 
-    // Check if account has been deactivated
+    // Check if account has been deactivated or is pending email activation
     if (user.accountStatus && user.accountStatus === 'Deactivated') {
       return res.status(403).json({
         error: 'Your account has been deactivated. Please contact your company administrator.',
+      });
+    }
+    if (user.accountStatus === 'Pending Activation') {
+      return res.status(403).json({
+        error: 'Your account is pending activation. Please open the activation link sent to your personal email to set your password first.',
       });
     }
 
@@ -597,30 +715,44 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
   }
 });
 
+function getTokenFingerprint(rawOrHash, { isHashed = false } = {}) {
+  const clean = String(rawOrHash || '').trim();
+  if (!clean) return 'none';
+  const digest = isHashed
+    ? clean.toLowerCase()
+    : crypto.createHash('sha256').update(clean).digest('hex');
+  return digest.slice(0, 8);
+}
+
+const inFlightAccountActivations = new Set();
+
 // GET /api/auth/verify-activation-token
 app.get('/api/auth/verify-activation-token', async (req, res) => {
   try {
-    const token = req.query.token || req.query.activationToken;
-    if (!token) {
+    const rawParam = req.query.token ?? req.query.activationToken;
+    const rawToken = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+    const cleanToken = String(rawToken || '').trim();
+    if (!cleanToken) {
+      console.warn('[Activation] Verify failed: missing activation token query parameter.');
       return res.status(400).json({ valid: false, error: 'Activation token is required.' });
     }
 
-    const user = await findUserByActivationToken(String(token).trim());
+    const fp = getTokenFingerprint(cleanToken);
+    const user = await findUserByActivationToken(cleanToken);
     if (!user) {
+      console.warn(`[Activation] Verify miss: token fp=${fp} did not match any pending activation record.`);
       return res.status(404).json({ valid: false, error: 'Invalid or expired activation link.' });
     }
 
     if (user.accountStatus === 'Deactivated') {
+      console.warn(`[Activation] Verify rejected: employee ${user.id} (${user.email}) is Deactivated (fp=${fp}).`);
       return res.status(403).json({ valid: false, error: 'This employee account has been deactivated.' });
     }
 
-    if (user.accountStatus === 'Active' && !user.activationToken) {
-      return res.status(400).json({ valid: false, error: 'This account has already been activated. You may proceed to login.' });
-    }
-
     if (user.tempPasswordExpiresAt) {
-      const expiresAt = new Date(user.tempPasswordExpiresAt).getTime();
-      if (Date.now() > expiresAt) {
+      const expiresAt = Date.parse(user.tempPasswordExpiresAt);
+      if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+        console.warn(`[Activation] Verify expired: employee ${user.id} (${user.email}), fp=${fp}, expiresAt=${user.tempPasswordExpiresAt}`);
         return res.status(400).json({
           valid: false,
           error: 'This activation link has expired. Please contact your company administrator to resend your onboarding email.',
@@ -628,6 +760,7 @@ app.get('/api/auth/verify-activation-token', async (req, res) => {
       }
     }
 
+    console.log(`[Activation] Verify succeeded: employee ${user.id} (${user.email}), fp=${fp}, expiresAt=${user.tempPasswordExpiresAt || 'none'}`);
     res.json({
       valid: true,
       employee: {
@@ -639,58 +772,62 @@ app.get('/api/auth/verify-activation-token', async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('Error verifying activation token:', err);
+    console.error('[Activation] Error verifying activation token:', err.message);
     res.status(500).json({ valid: false, error: 'Failed to verify activation token' });
   }
 });
 
 // POST /api/auth/activate-account
 app.post('/api/auth/activate-account', async (req, res) => {
+  const { token, newPassword, confirmPassword } = req.body;
+  const cleanToken = String(token || '').trim();
+  const fp = getTokenFingerprint(cleanToken);
+
+  if (!cleanToken) {
+    return res.status(400).json({ error: 'Activation token is required.' });
+  }
+  if (!newPassword || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+  }
+  if (confirmPassword && newPassword !== confirmPassword) {
+    return res.status(400).json({ error: 'New password and confirmation do not match.' });
+  }
+
+  if (inFlightAccountActivations.has(fp)) {
+    return res.status(409).json({ error: 'Account activation is already being processed. Please wait a moment.' });
+  }
+  inFlightAccountActivations.add(fp);
+
   try {
-    const { token, newPassword, confirmPassword } = req.body;
-    if (!token) {
-      return res.status(400).json({ error: 'Activation token is required.' });
-    }
-    if (!newPassword || newPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
-    }
-    if (confirmPassword && newPassword !== confirmPassword) {
-      return res.status(400).json({ error: 'New password and confirmation do not match.' });
-    }
-
-    const user = await findUserByActivationToken(String(token).trim());
-    if (!user) {
-      return res.status(404).json({ error: 'Invalid or expired activation link.' });
-    }
-
-    if (user.accountStatus === 'Deactivated') {
-      return res.status(403).json({ error: 'Account has been deactivated. Please contact administrator.' });
-    }
-
-    if (user.tempPasswordExpiresAt) {
-      const expiresAt = new Date(user.tempPasswordExpiresAt).getTime();
-      if (Date.now() > expiresAt) {
-        return res.status(400).json({
-          error: 'This activation link has expired. Please contact your administrator to resend your onboarding email.',
-        });
-      }
-    }
-
     const newHash = await bcrypt.hash(newPassword, 10);
-    const updatedUser = await updateUser(user.id, {
+    const result = await consumeActivationTokenAndActivate({
+      rawToken: cleanToken,
       passwordHash: newHash,
-      accountStatus: 'Active',
-      onboardingEmailStatus: 'Activated',
-      activationToken: '',
-      mustChangePassword: false,
-      tempPasswordExpiresAt: '',
     });
 
+    if (result.status === 'not_found') {
+      console.warn(`[Activation] Activation failed: invalid or already used token fp=${fp}`);
+      return res.status(404).json({ error: 'Invalid or expired activation link.' });
+    }
+    if (result.status === 'deactivated') {
+      console.warn(`[Activation] Activation blocked: deactivated employee ${result.user?.id} (fp=${fp})`);
+      return res.status(403).json({ error: 'Account has been deactivated. Please contact administrator.' });
+    }
+    if (result.status === 'expired') {
+      console.warn(`[Activation] Activation expired: employee ${result.user?.id} (fp=${fp}, expiresAt=${result.user?.tempPasswordExpiresAt})`);
+      return res.status(400).json({
+        error: 'This activation link has expired. Please contact your administrator to resend your onboarding email.',
+      });
+    }
+
+    const updatedUser = result.user;
+    console.log(`[Activation] Account activated & token invalidated: employee ${updatedUser.id} (${updatedUser.email}, fp=${fp})`);
+
     await addDocumentAuditLog({
-      employeeId: user.id,
+      employeeId: updatedUser.id,
       action: 'ACCOUNT_ACTIVATED',
-      performedBy: user.name,
-      performedRole: user.role || 'user',
+      performedBy: updatedUser.name,
+      performedRole: updatedUser.role || 'user',
       details: 'User successfully activated account and created permanent password via secure activation link.',
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
@@ -714,8 +851,10 @@ app.post('/api/auth/activate-account', async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('Account activation error:', err);
+    console.error(`[Activation] Activation error (fp=${fp}):`, err.message);
     res.status(500).json({ error: err.message || 'Failed to activate account' });
+  } finally {
+    inFlightAccountActivations.delete(fp);
   }
 });
 
@@ -1201,7 +1340,10 @@ app.post('/api/employee/attendance/verify', authenticateToken, async (req, res) 
   }
 });
 
+const inFlightEmployeeCreates = new Set();
+
 app.post('/api/admin/employees', async (req, res) => {
+  let createLockKey = '';
   try {
     const {
       name,
@@ -1242,6 +1384,14 @@ app.post('/api/admin/employees', async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid personal email address.' });
     }
 
+    createLockKey = cleanOfficialEmail;
+    if (inFlightEmployeeCreates.has(createLockKey)) {
+      return res.status(409).json({
+        error: `Account creation for ${cleanOfficialEmail} is already in progress. Please wait before submitting again.`,
+      });
+    }
+    inFlightEmployeeCreates.add(createLockKey);
+
     const cleanUsername = (username || name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_')).trim().toLowerCase();
 
     // 2. Prevent duplicate employee accounts
@@ -1260,7 +1410,7 @@ app.post('/api/admin/employees', async (req, res) => {
       try {
         hrdProfileService.validateCategoryPayload({
           employeeCategory: employeeCategory || 'EXPERIENCED',
-          personalDetails: personalDetails || {},
+          personalDetails: { ...(personalDetails || {}), contactNumber: contactNumber || personalDetails?.contactNumber },
           internDetails: internDetails || {},
           previousCompanies: previousCompanies || [],
           professionalReferences: professionalReferences || [],
@@ -1276,6 +1426,7 @@ app.post('/api/admin/employees', async (req, res) => {
     const tokenHash = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
     const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(); // 72 hours expiry
     const randomInitialPassword = crypto.randomBytes(24).toString('hex');
+    const tokenFp = getTokenFingerprint(tokenHash, { isHashed: true });
 
     // 4. Create employee record in database
     const createdUser = await registerUser({
@@ -1298,6 +1449,10 @@ app.post('/api/admin/employees', async (req, res) => {
       onboardingEmailSentAt: '',
       brevoMessageId: '',
     });
+
+    console.log(
+      `[Activation] Token generated & stored for new employee ${createdUser.id} (${cleanOfficialEmail} -> ${cleanPersonalEmail}), fp=${tokenFp}, expiresAt=${expiresAt}`
+    );
 
     // 5. Initial Audit Log
     await addDocumentAuditLog({
@@ -1331,8 +1486,19 @@ app.post('/api/admin/employees', async (req, res) => {
       try {
         const resumeBasename = path.basename(String(resume));
         const resumeDiskPath = path.join(uploadsDir, resumeBasename);
+        let resumeBuffer = null;
         if (fs.existsSync(resumeDiskPath)) {
-          const resumeBuffer = fs.readFileSync(resumeDiskPath);
+          resumeBuffer = fs.readFileSync(resumeDiskPath);
+        } else if (supabaseClientManager.isConfigured()) {
+          const client = supabaseClientManager.getClient();
+          const { data, error } = client
+            ? await client.storage.from(supabaseStorageService.BUCKET_EMPLOYEE_DOCS).download(`_uploads/${resumeBasename}`)
+            : { data: null, error: true };
+          if (!error && data) {
+            resumeBuffer = Buffer.from(await data.arrayBuffer());
+          }
+        }
+        if (resumeBuffer) {
           const ext = path.extname(resumeBasename).toLowerCase();
           const mimeMap = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
           const mimeType = mimeMap[ext] || 'application/octet-stream';
@@ -1483,33 +1649,109 @@ app.post('/api/admin/employees', async (req, res) => {
   } catch (err) {
     console.error('Error in employee creation workflow:', err);
     res.status(400).json({ error: err.message || 'Failed to create employee profile' });
+  } finally {
+    if (createLockKey) {
+      inFlightEmployeeCreates.delete(createLockKey);
+    }
   }
 });
 
+// Prevent duplicate concurrent activation emails per employee when network/SMTP is slow
+const inFlightActivationSends = new Set();
+
 // Resend activation email handler
+
 async function handleResendActivation(req, res) {
+  const empKey = String(req.params.id || '').trim();
+
+  if (!empKey) {
+    return res.status(400).json({
+      error: 'Employee ID is required.',
+    });
+  }
+
+  if (inFlightActivationSends.has(empKey)) {
+    return res.status(409).json({
+      success: false,
+      error: 'An activation email request for this employee is already in progress. Please wait for it to finish before retrying.',
+    });
+  }
+
+  inFlightActivationSends.add(empKey);
+
+  let user = null;
+  let recipient = '';
+  let previousToken = '';
+  let previousExpiry = '';
+  let tokenWasSaved = false;
+  let smtpAttemptStarted = false;
+
   try {
-    const { id } = req.params;
-    const user = await findUserById(id);
+    user = await findUserById(empKey);
+
     if (!user) {
-      return res.status(404).json({ error: 'Employee record not found.' });
+      return res.status(404).json({
+        error: 'Employee record not found.',
+      });
     }
 
-    const recipient = (user.personalEmail || user.email || '').trim().toLowerCase();
+    if (user.accountStatus === 'Active') {
+      return res.status(400).json({
+        error: 'This employee account is already active.',
+      });
+    }
+
+    if (user.accountStatus === 'Deactivated') {
+      return res.status(403).json({
+        error: 'This employee account is deactivated.',
+      });
+    }
+
+    recipient = String(user.personalEmail || user.email || '')
+      .trim()
+      .toLowerCase();
+
     if (!recipient) {
-      return res.status(400).json({ error: 'No personal email address registered for this employee.' });
+      return res.status(400).json({
+        error: 'No personal email address registered for this employee.',
+      });
     }
 
-    // Generate fresh single-use activation token & token hash
-    const rawActivationToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+    // Preserve the previous activation token and expiry.
+    previousToken = user.activationToken || '';
+    previousExpiry = user.tempPasswordExpiresAt || '';
 
+    // Generate a new secure activation token.
+    const rawActivationToken = crypto.randomBytes(32).toString('hex');
+
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(rawActivationToken)
+      .digest('hex');
+
+    const tokenFp = getTokenFingerprint(tokenHash, {
+      isHashed: true,
+    });
+
+    // Activation link expires after 7 days.
+    const expiresAt = new Date(
+      Date.now() + 7 * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    console.log(
+      `[Activation] New token generated for employee ${user.id}, fp=${tokenFp}, expiresAt=${expiresAt}`
+    );
+
+    // IMPORTANT:
+    // Save the new token BEFORE sending the activation email.
+    // This prevents the invalid-token race condition.
     await updateUser(user.id, {
       activationToken: tokenHash,
       tempPasswordExpiresAt: expiresAt,
       onboardingEmailStatus: 'Processing',
     });
+
+    tokenWasSaved = true;
 
     await addEmailLog({
       employeeId: user.id,
@@ -1519,57 +1761,61 @@ async function handleResendActivation(req, res) {
       status: 'Processing',
     });
 
-    console.log(`[Admin] Resending activation email via Gmail SMTP for employee ${user.name} (${recipient})`);
-
+    // Resolve the correct frontend URL.
     const resolvedPortalUrl = resolveFrontendUrl({ req });
-    const emailResult = await emailService.sendActivationEmailViaGmailSmtp({
-      employeeName: user.name,
-      employeeId: user.id || `EMP-${user.username}`,
-      personalEmail: recipient,
-      officialEmail: user.email,
-      username: user.username,
-      activationToken: rawActivationToken,
-      portalUrl: resolvedPortalUrl,
-      req,
-    });
 
-    if (emailResult.success) {
-      await updateUser(user.id, {
-        onboardingEmailStatus: 'Accepted',
-        onboardingEmailSentAt: new Date().toISOString(),
-        brevoMessageId: emailResult.messageId || '',
-      });
+    // Send activation email through Gmail SMTP.
+    smtpAttemptStarted = true;
 
-      await updateEmailLogStatus({
-        recipientEmail: recipient,
-        providerMessageId: emailResult.messageId || '',
-        status: 'Accepted',
-      });
+    let emailResult;
 
-      await addDocumentAuditLog({
-        employeeId: user.id,
-        action: 'EMAIL_RESENT_GMAIL_SMTP',
-        performedBy: 'Admin',
-        performedRole: 'admin',
-        details: `Activation email re-sent via Gmail SMTP to ${recipient}. Message ID: ${emailResult.messageId || 'N/A'}.`,
-        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    try {
+      emailResult = await emailService.sendActivationEmailViaGmailSmtp({
+        employeeName: user.name,
+        employeeId: user.id || `EMP-${user.username}`,
+        personalEmail: recipient,
+        officialEmail: user.email,
+        username: user.username,
+        activationToken: rawActivationToken,
+        portalUrl: resolvedPortalUrl,
+        req,
       });
+    } catch (sendErr) {
+      emailResult = {
+        success: false,
+        status: 'Failed',
+        error: emailService.sanitizeError(sendErr),
+        isConnectionTimeout: false,
+      };
+    }
 
-      io.to('admins').emit('user_modules_updated');
+    // Handle SMTP failure.
+    if (!emailResult || !emailResult.success) {
+      const failReason =
+        emailResult?.error ||
+        'Failed to send activation email through Gmail SMTP.';
 
-      return res.json({
-        success: true,
-        emailStatus: 'Accepted',
-        emailProvider: 'gmail_smtp',
-        messageId: emailResult.messageId,
-        recipientEmail: recipient,
-        message: `Activation email successfully re-sent to ${recipient} via Gmail SMTP.`,
-      });
-    } else {
-      const failReason = emailResult.error || 'Failed to dispatch email via Gmail SMTP';
-      await updateUser(user.id, {
-        onboardingEmailStatus: 'Failed',
-      });
+      // If SMTP timed out, Gmail may have accepted the email
+      // even though our application did not receive confirmation.
+      // Keep the new token valid to avoid sending an unusable link.
+      if (emailResult?.isConnectionTimeout) {
+        await updateUser(user.id, {
+          onboardingEmailStatus: 'Failed - Delivery Unconfirmed',
+        });
+      } else {
+        // For a confirmed failure, restore the previous token.
+        await updateUser(user.id, {
+          activationToken: previousToken,
+          tempPasswordExpiresAt: previousExpiry,
+          onboardingEmailStatus: 'Failed',
+        });
+
+        tokenWasSaved = false;
+      }
+
+      console.warn(
+        `[Activation] Gmail SMTP failed for employee ${user.id}: ${failReason}`
+      );
 
       await updateEmailLogStatus({
         recipientEmail: recipient,
@@ -1577,17 +1823,114 @@ async function handleResendActivation(req, res) {
         failureReason: failReason,
       });
 
-      return res.status(400).json({
+      await addDocumentAuditLog({
+        employeeId: user.id,
+        action: 'EMAIL_DELIVERY_FAILED',
+        performedBy: 'Gmail SMTP',
+        performedRole: 'system',
+        details: `Activation email failed or delivery could not be confirmed for ${recipient}: ${failReason}`,
+        ipAddress:
+          req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+      });
+
+      io.to('admins').emit('user_modules_updated');
+
+      return res.status(
+        emailResult?.isConnectionTimeout ? 504 : 400
+      ).json({
         success: false,
         emailStatus: 'Failed',
         error: failReason,
       });
     }
+
+    // Email accepted by Gmail SMTP.
+    // The activation token is already saved, so do not overwrite it.
+    await updateUser(user.id, {
+      onboardingEmailStatus: 'Accepted',
+      onboardingEmailSentAt: new Date().toISOString(),
+      brevoMessageId: emailResult.messageId || '',
+    });
+
+    console.log(
+      `[Activation] Email accepted by Gmail SMTP for employee ${user.id}. Token fp=${tokenFp}`
+    );
+
+    await updateEmailLogStatus({
+      recipientEmail: recipient,
+      providerMessageId: emailResult.messageId || '',
+      status: 'Accepted',
+    });
+
+    await addDocumentAuditLog({
+      employeeId: user.id,
+      action: 'EMAIL_RESENT_GMAIL_SMTP',
+      performedBy: 'Admin',
+      performedRole: 'admin',
+      details: `Activation email accepted by Gmail SMTP for ${recipient}. Message ID: ${emailResult.messageId || 'N/A'}.`,
+      ipAddress:
+        req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('user_modules_updated');
+
+    return res.json({
+      success: true,
+      emailStatus: 'Accepted',
+      emailProvider: 'gmail_smtp',
+      messageId: emailResult.messageId || null,
+      recipientEmail: recipient,
+      message: `Activation email accepted by Gmail SMTP for ${recipient}.`,
+    });
+
   } catch (err) {
-    console.error('Error resending activation email:', err);
-    res.status(500).json({ error: err.message || 'Failed to resend activation email' });
+    const safeErr = emailService.sanitizeError(err);
+
+    console.error(
+      '[Activation] Error resending activation email:',
+      safeErr
+    );
+
+    // Restore the old token only if SMTP was never attempted.
+    // After SMTP starts, delivery may be ambiguous.
+    if (user?.id && tokenWasSaved && !smtpAttemptStarted) {
+      await updateUser(user.id, {
+        activationToken: previousToken,
+        tempPasswordExpiresAt: previousExpiry,
+        onboardingEmailStatus: 'Failed',
+      }).catch(() => null);
+    } else if (user?.id && tokenWasSaved) {
+      await updateUser(user.id, {
+        onboardingEmailStatus: 'Failed - Delivery Unconfirmed',
+      }).catch(() => null);
+    } else if (user?.id) {
+      await updateUser(user.id, {
+        onboardingEmailStatus: 'Failed',
+      }).catch(() => null);
+    }
+
+    if (recipient) {
+      await updateEmailLogStatus({
+        recipientEmail: recipient,
+        status: 'Failed',
+        failureReason: safeErr,
+      }).catch(() => null);
+    }
+
+    if (user?.id) {
+      io.to('admins').emit('user_modules_updated');
+    }
+
+    return res.status(500).json({
+      success: false,
+      error: safeErr || 'Failed to resend activation email.',
+    });
+
+  } finally {
+    inFlightActivationSends.delete(empKey);
   }
 }
+
 
 app.post('/api/admin/employees/:id/resend-activation', handleResendActivation);
 app.post('/api/admin/employees/:id/resend-credentials', handleResendActivation);
@@ -1848,7 +2191,7 @@ app.delete('/api/admin/employees/:id', requireAdmin, async (req, res) => {
       ]) {
         try {
           await client.from(table).delete().eq(col, cleanId);
-        } catch (_) {}
+        } catch (_) { }
       }
     }
 
@@ -2133,7 +2476,7 @@ app.post('/api/attachments/upload', (req, res) => {
             uploadedBy: uploadedBy || (role === 'admin' ? 'Administrator' : 'Team Member'),
             uploadedRole: role,
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 5. Record Metadata in Excel Attachments Worksheet
@@ -2452,13 +2795,13 @@ app.get('/api/attachments/download/:attachmentId', async (req, res) => {
         storagePath,
         attachment.originalFileName || attachment.fileName
       );
-    } catch (_) {}
+    } catch (_) { }
 
     // 2. Fallback to Google Drive if not in Supabase Storage
     if (!streamObj && attachment.googleDriveFileId) {
       try {
         streamObj = await googleDriveService.getDownloadStream(attachment.googleDriveFileId);
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (!streamObj) {
@@ -2696,7 +3039,7 @@ async function syncDeptToSupabase(action, data) {
     } else if (action === 'delete') {
       await client.from('departments').delete().eq('id', data.id);
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 // --- DEPARTMENT MANAGEMENT & DOCUMENT ROUTES (ADMIN ONLY) ---
@@ -2723,7 +3066,7 @@ app.get('/api/departments', requireAdmin, async (req, res) => {
             status: financeDept.status || 'Active',
           }, { onConflict: 'id' });
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const [users, allDeptDocs] = await Promise.all([
@@ -2936,8 +3279,8 @@ app.post('/api/departments/:id/documents', requireAdmin, uploadAttachment.single
     const chosenCategory = category || 'Department Policy';
     const resolvedScope =
       documentScope === 'task-documents' ||
-      Boolean(taskId) ||
-      String(chosenCategory).toLowerCase().includes('task')
+        Boolean(taskId) ||
+        String(chosenCategory).toLowerCase().includes('task')
         ? 'task-documents'
         : 'department-files';
 
@@ -3072,7 +3415,7 @@ app.get('/api/departments/documents/file/:docId', async (req, res) => {
             }
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     if (!authorized && token && expires && verifyDeptFileSignedToken(docId, token, expires)) {
       authorized = true;
@@ -3405,6 +3748,7 @@ app.put('/api/hrd/employees/:id/category-profile', requireAdmin, async (req, res
   try {
     const {
       employeeCategory,
+      employeeDetails,
       personalDetails,
       internDetails,
       previousCompanies,
@@ -3415,6 +3759,7 @@ app.put('/api/hrd/employees/:id/category-profile', requireAdmin, async (req, res
     const updated = await hrdProfileService.saveEmployeeCategoryProfile({
       employeeId: req.params.id,
       employeeCategory,
+      employeeDetails: employeeDetails || {},
       personalDetails: personalDetails || {},
       internDetails: internDetails || {},
       previousCompanies: previousCompanies || [],
@@ -3676,7 +4021,7 @@ app.get('/api/admin/employee-documents/file/:docId', async (req, res) => {
       try {
         const decoded = jwt.verify(bearer, JWT_SECRET);
         if (decoded.role === 'admin') authorized = true;
-      } catch (_) {}
+      } catch (_) { }
     }
     if (!authorized && req.query.token && req.query.expires) {
       if (cloudStorageService.verifySignedUrl(docId, req.query.token, req.query.expires)) {
@@ -3906,7 +4251,7 @@ app.get('/api/employee/my-documents/file/:docId', async (req, res) => {
       try {
         const decoded = jwt.verify(bearer, JWT_SECRET);
         user = await findUserById(decoded.id);
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const doc = await getEmployeeDocumentById(docId);
@@ -4078,7 +4423,7 @@ function sendOAuthRedirect(req, res, { status, message, userEmail = null, liveTe
   let frontendBase = 'http://localhost:5173';
   try {
     frontendBase = resolveFrontendUrl({ req });
-  } catch (_) {}
+  } catch (_) { }
 
   let redirectUrl;
   try {
@@ -4489,69 +4834,51 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
 });
 
-// Serve built React SPA assets + HTML5 History API fallback
+// Serve built React SPA assets + HTML5 History API fallback for standalone Node server (Vercel serves static dist via CDN)
 const frontendDist = path.join(__dirname, '../frontend/vite-project/dist');
 const frontendIndex = path.join(frontendDist, 'index.html');
 
-if (fs.existsSync(frontendDist)) {
-  app.use(express.static(frontendDist, { index: 'index.html' }));
+if (!IS_SERVERLESS) {
+  if (fs.existsSync(frontendDist)) {
+    app.use(express.static(frontendDist, { index: 'index.html' }));
+  }
+
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') return next();
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/socket.io') ||
+      req.path.startsWith('/assets/')
+    ) {
+      return res.status(404).json({ error: 'Resource not found' });
+    }
+
+    // Missing static file extensions (.js, .css, .png, etc.) should return 404, not index.html
+    if (/\.[a-zA-Z0-9]{1,8}$/.test(req.path) && !req.path.endsWith('.html')) {
+      return res.status(404).send('Asset not found');
+    }
+
+    if (fs.existsSync(frontendIndex)) {
+      return res.sendFile(frontendIndex);
+    }
+    return res.status(503).send('Frontend build not found. Run "npm run build" first.');
+  });
 }
 
-app.use((req, res, next) => {
-  if (req.method !== 'GET') return next();
-  if (
-    req.path.startsWith('/api') ||
-    req.path.startsWith('/uploads') ||
-    req.path.startsWith('/socket.io') ||
-    req.path.startsWith('/assets/')
-  ) {
-    return res.status(404).json({ error: 'Resource not found' });
-  }
-
-  // Missing static file extensions (.js, .css, .png, etc.) should return 404, not index.html
-  if (/\.[a-zA-Z0-9]{1,8}$/.test(req.path) && !req.path.endsWith('.html')) {
-    return res.status(404).send('Asset not found');
-  }
-
-  if (fs.existsSync(frontendIndex)) {
-    return res.sendFile(frontendIndex);
-  }
-  return res.status(503).send('Frontend build not found. Run "npm run build" first.');
-});
-
 const PORT = process.env.PORT || 5000;
-initExcel().then(async () => {
-  // 1. Load Google Drive credentials from secure storage (.credentials.json / .env)
-  loadStoredCredentials();
+if (require.main === module && !IS_SERVERLESS) {
+  ensureServerInitialized()
+    .then(() => {
+      server.listen(PORT, () => {
+        console.log(`Backend server running on http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('[server] Fatal initialization failure:', err);
+      process.exit(1);
+    });
+}
 
-  // 2. Backward-compatible fallback: check Settings sheet only if still missing
-  try {
-    if (!process.env.GOOGLE_REFRESH_TOKEN) {
-      const refreshToken = await getSetting('GOOGLE_REFRESH_TOKEN');
-      if (refreshToken) process.env.GOOGLE_REFRESH_TOKEN = refreshToken;
-    }
-    if (!process.env.GOOGLE_CLIENT_ID) {
-      const clientId = await getSetting('GOOGLE_CLIENT_ID');
-      if (clientId) process.env.GOOGLE_CLIENT_ID = clientId;
-    }
-    if (!process.env.GOOGLE_CLIENT_SECRET) {
-      const clientSecret = await getSetting('GOOGLE_CLIENT_SECRET');
-      if (clientSecret) process.env.GOOGLE_CLIENT_SECRET = clientSecret;
-    }
-    if (!process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID) {
-      const rootFolderId = await getSetting('GOOGLE_DRIVE_ROOT_FOLDER_ID');
-      if (rootFolderId) process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID = rootFolderId;
-    }
-
-    if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REFRESH_TOKEN) {
-      googleDriveService.initClient();
-      console.log('[server] Google Drive client initialized from stored credentials.');
-    }
-  } catch (err) {
-    console.warn('[server] Error checking stored Google settings:', err.message);
-  }
-
-  server.listen(PORT, () => {
-    console.log(`Backend server running on http://localhost:${PORT}`);
-  });
-});
+module.exports = app;
+module.exports.ensureServerInitialized = ensureServerInitialized;

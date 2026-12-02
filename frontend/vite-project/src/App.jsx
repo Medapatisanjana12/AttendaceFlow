@@ -93,10 +93,11 @@ export default function App() {
   // Sync browser Back / Forward navigation (popstate)
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentPath(window.location.pathname || '/');
+      const nextPath = window.location.pathname || '/';
+      setCurrentPath(nextPath);
       const params = new URLSearchParams(window.location.search);
       const act = params.get('activate') || params.get('token') || '';
-      if (act) setActivationToken(act);
+      setActivationToken(act);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -210,6 +211,10 @@ export default function App() {
   };
 
   const handleActivationRedirectToLogin = () => {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    sessionStorage.removeItem(INTENDED_ROUTE_KEY);
+    delete axios.defaults.headers.common['Authorization'];
+    setCurrentUser(null);
     setActivationToken('');
     setAuthModalPortal('user');
     setAdminOnly(false);

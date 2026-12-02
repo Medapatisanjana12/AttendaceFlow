@@ -1,8 +1,11 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const supabaseClientManager = require('./supabaseClient');
+
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 const BUCKET_EMPLOYEE_DOCS = 'employee-documents';
 const BUCKET_COMMUNICATION_ATT = 'communication-attachments';
@@ -30,7 +33,9 @@ class SupabaseStorageService {
    * Root directory for local private storage fallback when Supabase is not configured yet.
    */
   getPrivateFallbackDir() {
-    const dir = path.join(__dirname, 'uploads', 'supabase_fallback');
+    const dir = IS_SERVERLESS
+      ? path.join(os.tmpdir(), 'workly_uploads', 'supabase_fallback')
+      : path.join(__dirname, 'uploads', 'supabase_fallback');
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }

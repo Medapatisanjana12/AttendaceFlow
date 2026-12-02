@@ -455,13 +455,23 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
   const handleQuickResendActivation = async (emp) => {
     const empId = emp.userId || emp.id;
+    if (resendingEmpId) return;
     try {
       setResendingEmpId(empId);
-      const res = await axios.post(`${API_BASE_URL}/admin/employees/${empId}/resend-activation`);
+      const res = await axios.post(
+        `${API_BASE_URL}/admin/employees/${empId}/resend-activation`,
+        {},
+        { timeout: 35000 }
+      );
       alert(res.data?.message || `Activation email re-sent to ${emp.personalEmail || emp.email} via Gmail SMTP.`);
       fetchUserModules();
     } catch (err) {
-      alert(err.response?.data?.error || 'Failed to resend activation email.');
+      const msg =
+        err.code === 'ECONNABORTED'
+          ? 'Email request timed out waiting for the server. Please check email delivery status before retrying.'
+          : err.response?.data?.error || 'Failed to resend activation email.';
+      alert(msg);
+      fetchUserModules();
     } finally {
       setResendingEmpId(null);
     }
@@ -496,7 +506,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         internDetails: newEmpCategory === 'INTERN' ? { ...newEmpInternDetails, assignedDepartment: newEmpInternDetails.assignedDepartment || newEmpDept } : {},
         previousCompanies: newEmpCategory === 'EXPERIENCED' ? newEmpPrevCompanies : [],
         professionalReferences: newEmpCategory === 'EXPERIENCED' ? newEmpReferences : [],
-      });
+      }, { timeout: 35000 });
 
       if (res.data?.warning) {
         setEmpModalMsg({
@@ -1954,76 +1964,33 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             )}
 
             <form onSubmit={handleAddEmployee} className="settings-form">
-              <div className="form-group">
-                <label>Department Selection <span className="required-star">*</span></label>
-                <select
-                  value={newEmpDept}
-                  onChange={(e) => setNewEmpDept(e.target.value)}
-                  className="formal-select"
-                  required
-                >
-                  {(departments.filter((d) => d.status !== 'Archived').length > 0
-                    ? departments.filter((d) => d.status !== 'Archived')
-                    : [
-                        { code: 'IT', name: 'IT Department (Engineering & Tech)' },
-                        { code: 'HRD', name: 'HRD Department (Human Resources)' },
-                        { code: 'Marketing', name: 'Marketing Department (Sales & Growth)' },
-                      ]
-                  ).map((d) => (
-                    <option key={d.id || d.code} value={d.code}>
-                      {d.name} ({d.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Employee Full Name <span className="required-star">*</span></label>
-                  <input
-                    type="text"
-                    required
-                    value={newEmpName}
-                    onChange={(e) => setNewEmpName(e.target.value)}
-                    placeholder="e.g. Sanjana Medapati"
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>Position / Designation <span className="required-star">*</span></label>
-                  <input
-                    type="text"
-                    required
-                    value={newEmpPosition}
-                    onChange={(e) => setNewEmpPosition(e.target.value)}
-                    placeholder="e.g. Senior Software Engineer"
-                  />
-                </div>
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Joining Date <span className="required-star">*</span></label>
-                  <input
-                    type="date"
-                    required
-                    value={newEmpJoiningDate}
-                    onChange={(e) => setNewEmpJoiningDate(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>Contact Number <span className="required-star">*</span></label>
-                  <input
-                    type="tel"
-                    required
-                    value={newEmpContact}
-                    onChange={(e) => setNewEmpContact(e.target.value)}
-                    placeholder="e.g. +91 98765 43210"
-                  />
-                </div>
-              </div>
-
+              <HrdCategoryFormFields
+                employeeCategory={newEmpCategory}
+                onCategoryChange={(cat) => {
+                  setNewEmpCategory(cat);
+                  if (cat === 'INTERN') {
+                    setNewEmpInternDetails((p) => ({ ...p, assignedDepartment: p.assignedDepartment || newEmpDept }));
+                  }
+                }}
+                personalDetails={newEmpPersonalDetails}
+                onPersonalChange={setNewEmpPersonalDetails}
+                employeeDetails={{ department: newEmpDept, name: newEmpName, contactNumber: newEmpContact, position: newEmpPosition, joiningDate: newEmpJoiningDate }}
+                onEmployeeChange={(v) => {
+                  setNewEmpDept(v.department || newEmpDept);
+                  setNewEmpName(v.name ?? newEmpName);
+                  setNewEmpContact(v.contactNumber ?? newEmpContact);
+                  setNewEmpPosition(v.position ?? newEmpPosition);
+                  setNewEmpJoiningDate(v.joiningDate ?? newEmpJoiningDate);
+                }}
+                internDetails={newEmpInternDetails}
+                onInternChange={setNewEmpInternDetails}
+                previousCompanies={newEmpPrevCompanies}
+                onPreviousCompaniesChange={setNewEmpPrevCompanies}
+                professionalReferences={newEmpReferences}
+                onReferencesChange={setNewEmpReferences}
+                departments={departments}
+                requireFields={true}
+              />
               <div className="form-row">
                 <div className="form-group">
                   <label>Official Email <span className="required-star">*</span></label>
@@ -2111,25 +2078,6 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                 )}
               </div>
 
-              <HrdCategoryFormFields
-                employeeCategory={newEmpCategory}
-                onCategoryChange={(cat) => {
-                  setNewEmpCategory(cat);
-                  if (cat === 'INTERN') {
-                    setNewEmpInternDetails((p) => ({ ...p, assignedDepartment: p.assignedDepartment || newEmpDept }));
-                  }
-                }}
-                personalDetails={newEmpPersonalDetails}
-                onPersonalChange={setNewEmpPersonalDetails}
-                internDetails={newEmpInternDetails}
-                onInternChange={setNewEmpInternDetails}
-                previousCompanies={newEmpPrevCompanies}
-                onPreviousCompaniesChange={setNewEmpPrevCompanies}
-                professionalReferences={newEmpReferences}
-                onReferencesChange={setNewEmpReferences}
-                departments={departments}
-                requireFields={false}
-              />
 
               <div className="modal-actions">
                 <button

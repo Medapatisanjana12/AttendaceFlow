@@ -170,6 +170,7 @@ export default function DepartmentsView({
   const [hrdCatSearch, setHrdCatSearch] = useState('');
   const [editingHrdCatEmp, setEditingHrdCatEmp] = useState(null);
   const [hrdCatFormCategory, setHrdCatFormCategory] = useState('INTERN');
+  const [hrdCatEmployee, setHrdCatEmployee] = useState({});
   const [hrdCatPersonal, setHrdCatPersonal] = useState({ dateOfBirth: '', gender: '', residentialAddress: '' });
   const [hrdCatIntern, setHrdCatIntern] = useState(createEmptyInternDetails('IT'));
   const [hrdCatPrevCompanies, setHrdCatPrevCompanies] = useState([createEmptyCompany()]);
@@ -236,6 +237,7 @@ export default function DepartmentsView({
       const res = await axios.get(`${API_BASE_URL}/hrd/employees/${empId}/category-profile`);
       const p = res.data;
       setHrdCatFormCategory(p.employeeCategory || 'EXPERIENCED');
+      setHrdCatEmployee({ department: p.department, name: p.name, contactNumber: p.contactNumber, position: p.position, joiningDate: p.joiningDate });
       setHrdCatPersonal(p.personalDetails || { dateOfBirth: '', gender: '', residentialAddress: '' });
       setHrdCatIntern(p.internDetails || createEmptyInternDetails(p.department || 'IT'));
       setHrdCatPrevCompanies(
@@ -254,6 +256,7 @@ export default function DepartmentsView({
       }
     } catch (err) {
       setHrdCatFormCategory(emp.employeeCategory || 'EXPERIENCED');
+      setHrdCatEmployee({ department: emp.department, name: emp.name, contactNumber: emp.contactNumber, position: emp.position, joiningDate: emp.joiningDate });
       setHrdCatPersonal({ dateOfBirth: '', gender: '', residentialAddress: '' });
       setHrdCatIntern(createEmptyInternDetails(emp.department || 'IT'));
       setHrdCatPrevCompanies([createEmptyCompany()]);
@@ -270,6 +273,7 @@ export default function DepartmentsView({
       setHrdCatMsg({ type: '', text: '' });
       const res = await axios.put(`${API_BASE_URL}/hrd/employees/${empId}/category-profile`, {
         employeeCategory: hrdCatFormCategory,
+        employeeDetails: hrdCatEmployee,
         personalDetails: hrdCatPersonal,
         internDetails: hrdCatIntern,
         previousCompanies: hrdCatPrevCompanies,
@@ -1782,6 +1786,8 @@ export default function DepartmentsView({
                   onCategoryChange={setHrdCatFormCategory}
                   personalDetails={hrdCatPersonal}
                   onPersonalChange={setHrdCatPersonal}
+                  employeeDetails={hrdCatEmployee}
+                  onEmployeeChange={setHrdCatEmployee}
                   internDetails={hrdCatIntern}
                   onInternChange={setHrdCatIntern}
                   previousCompanies={hrdCatPrevCompanies}

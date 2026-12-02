@@ -52,12 +52,16 @@ export default function EmployeeProfileModal({
   const [resendingEmail, setResendingEmail] = useState(false);
 
   const handleResendActivationEmail = async () => {
-    if (!employee?.userId && !employee?.id) return;
+    if ((!employee?.userId && !employee?.id) || resendingEmail) return;
     const empId = employee.userId || employee.id;
     try {
       setResendingEmail(true);
       setActionMsg({ type: '', text: '' });
-      const res = await axios.post(`${API_BASE_URL}/admin/employees/${empId}/resend-activation`);
+      const res = await axios.post(
+        `${API_BASE_URL}/admin/employees/${empId}/resend-activation`,
+        {},
+        { timeout: 35000 }
+      );
       setActionMsg({
         type: 'success',
         text: res.data?.message || 'Activation email successfully re-sent via Gmail SMTP!',
@@ -66,8 +70,12 @@ export default function EmployeeProfileModal({
     } catch (err) {
       setActionMsg({
         type: 'error',
-        text: err.response?.data?.error || 'Failed to resend activation email.',
+        text:
+          err.code === 'ECONNABORTED'
+            ? 'Email request timed out waiting for the server. Check delivery status before retrying.'
+            : err.response?.data?.error || 'Failed to resend activation email.',
       });
+      if (onEmployeeUpdated) onEmployeeUpdated();
     } finally {
       setResendingEmail(false);
     }
@@ -396,6 +404,7 @@ export default function EmployeeProfileModal({
   const internDetails = categoryProfile?.internDetails || {};
   const prevCompanies = categoryProfile?.previousCompanies || [];
   const profRefs = categoryProfile?.professionalReferences || [];
+  const maskValue = (value, visible = 4) => value ? `${'•'.repeat(Math.max(4, String(value).length - visible))}${String(value).slice(-visible)}` : '— Not provided —';
 
   const profileTabs = isIntern
     ? [
@@ -538,6 +547,26 @@ export default function EmployeeProfileModal({
                 </div>
 
                 <div className="emp-info-card">
+                  <span className="emp-info-card-label">College / University</span>
+                  <div className="emp-info-card-value">{personalExtra.collegeName || personalExtra.universityName || internDetails.collegeName || internDetails.universityName || '— Not provided —'}</div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">College ID</span>
+                  <div className="emp-info-card-value">{personalExtra.collegeId || '— Not provided —'}</div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">PAN Number</span>
+                  <div className="emp-info-card-value">{maskValue(personalExtra.panNumber, 2)}</div>
+                </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Aadhaar Number</span>
+                  <div className="emp-info-card-value">{maskValue(personalExtra.aadhaarNumber, 4)}</div>
+                </div>
+
+                <div className="emp-info-card">
                   <span className="emp-info-card-label">Gender</span>
                   <div className="emp-info-card-value">
                     {personalExtra.gender || '— Not provided —'}
@@ -547,16 +576,26 @@ export default function EmployeeProfileModal({
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Date of Joining</span>
                   <div className="emp-info-card-value">
-                    {formatDate(employee.joiningDate) || '—'}
+                    {formatDate(personalExtra.dateOfJoining || employee.joiningDate) || '—'}
                   </div>
                 </div>
 
                 <div className="emp-info-card">
-                  <span className="emp-info-card-label">Residential Address</span>
+                  <span className="emp-info-card-label">Current Address</span>
                   <div className="emp-info-card-value">
-                    {personalExtra.residentialAddress || '— Not provided —'}
+                    {personalExtra.currentAddress || personalExtra.residentialAddress || '— Not provided —'}
                   </div>
                 </div>
+
+                <div className="emp-info-card">
+                  <span className="emp-info-card-label">Permanent Address</span>
+                  <div className="emp-info-card-value">{personalExtra.permanentAddress || personalExtra.residentialAddress || '— Not provided —'}</div>
+                </div>
+
+                {isIntern ? <div className="emp-info-card"><span className="emp-info-card-label">Stipend</span><div className="emp-info-card-value">{internDetails.stipend !== '' && internDetails.stipend != null ? `₹${internDetails.stipend}` : '— Not provided —'}</div></div> : <>
+                  <div className="emp-info-card"><span className="emp-info-card-label">Salary</span><div className="emp-info-card-value">{personalExtra.salary !== '' && personalExtra.salary != null ? `₹${personalExtra.salary}` : '— Not provided —'}</div></div>
+                  <div className="emp-info-card"><span className="emp-info-card-label">Employment Type</span><div className="emp-info-card-value">{personalExtra.employmentType || '— Not provided —'}</div></div>
+                </>}
 
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">System Username</span>

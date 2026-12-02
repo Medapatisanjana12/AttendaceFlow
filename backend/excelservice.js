@@ -2,10 +2,20 @@ const ExcelJS = require('exceljs');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
+const supabaseClientManager = require('./supabaseClient');
 
-const FILE_PATH = path.join(__dirname, 'tasks.xlsx');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const BUNDLED_FILE_PATH = path.join(__dirname, 'tasks.xlsx');
+const FILE_PATH = IS_SERVERLESS ? path.join(os.tmpdir(), 'tasks.xlsx') : BUNDLED_FILE_PATH;
+const CLOUD_STATE_BUCKET = 'employee-documents';
+const CLOUD_STATE_OBJECT = '_system_state/tasks.xlsx';
+let lastCloudSyncMs = 0;
+let lastKnownCloudUpdatedAt = '';
+let lastCloudMetaCheckMs = 0;
+let startupCloudRestoreDone = false;
 
 /**
  * Re-entrant Async Mutex using Node's native AsyncLocalStorage.
@@ -120,11 +130,158 @@ async function safeReadFile(workbook, filePath = FILE_PATH) {
   });
 }
 
+function isCloudWorkbookSyncEnabled() {
+  return (
+    String(process.env.DISABLE_CLOUD_WORKBOOK_SYNC || '').toLowerCase() !== 'true' &&
+    supabaseClientManager.isConfigured()
+  );
+}
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
+async function writeBufferAtomically(buffer, targetPath = FILE_PATH) {
+  const dir = path.dirname(targetPath);
+  const tmpPath = path.join(dir, `.cloud_restore_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, buffer);
+    await withFileRetry(async () => {
+      try {
+        fs.renameSync(tmpPath, targetPath);
+      } catch (_) {
+        fs.copyFileSync(tmpPath, targetPath);
+        try { fs.unlinkSync(tmpPath); } catch (_) {}
+      }
+    });
+  } finally {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+  }
+}
+
+async function getCloudWorkbookMetadata() {
+  const client = supabaseClientManager.getClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await withTimeout(
+      client.storage.from(CLOUD_STATE_BUCKET).list('_system_state', { search: 'tasks.xlsx', limit: 10 }),
+      5000,
+      'Cloud workbook metadata check'
+    );
+    if (error || !Array.isArray(data)) return null;
+    const entry = data.find((f) => f.name === 'tasks.xlsx');
+    if (!entry) return null;
+    const updatedAtStr = String(entry.updated_at || entry.created_at || '');
+    const ts = Date.parse(updatedAtStr);
+    return {
+      updatedAt: updatedAtStr,
+      updatedMs: Number.isFinite(ts) ? ts : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getCloudWorkbookUpdatedMs() {
+  const meta = await getCloudWorkbookMetadata();
+  return meta ? meta.updatedMs : 0;
+}
+
+async function restoreWorkbookFromCloud({ onlyIfNewer = false } = {}) {
+  if (!isCloudWorkbookSyncEnabled()) return false;
+  const client = supabaseClientManager.getClient();
+  if (!client) return false;
+
+  try {
+    const meta = await getCloudWorkbookMetadata();
+    if (onlyIfNewer) {
+      if (!meta) return false;
+      if (lastKnownCloudUpdatedAt && meta.updatedAt === lastKnownCloudUpdatedAt) {
+        return false;
+      }
+      if (!lastKnownCloudUpdatedAt && meta.updatedMs <= lastCloudSyncMs) {
+        return false;
+      }
+    }
+
+    const { data, error } = await withTimeout(
+      client.storage.from(CLOUD_STATE_BUCKET).download(CLOUD_STATE_OBJECT),
+      8000,
+      'Cloud workbook download'
+    );
+    if (error || !data) {
+      return false;
+    }
+
+    const arrayBuf = await data.arrayBuffer();
+    const buf = Buffer.from(arrayBuf);
+    if (buf.length < 1024) return false;
+
+    const verifyWb = new ExcelJS.Workbook();
+    await verifyWb.xlsx.load(buf);
+    if (!verifyWb.getWorksheet('Users')) {
+      console.warn('[excelservice] Ignoring cloud workbook snapshot without Users sheet.');
+      return false;
+    }
+
+    await writeBufferAtomically(buf, FILE_PATH);
+    lastCloudSyncMs = Date.now();
+    if (meta?.updatedAt) {
+      lastKnownCloudUpdatedAt = meta.updatedAt;
+    }
+    console.log(`[excelservice] Restored tasks.xlsx from Supabase Storage (${buf.length} bytes).`);
+    return true;
+  } catch (err) {
+    const msg = String(err?.message || err || '');
+    if (!msg.toLowerCase().includes('not found') && !msg.includes('404')) {
+      console.warn('[excelservice] Cloud workbook restore skipped:', msg);
+    }
+    return false;
+  }
+}
+
+async function syncWorkbookToCloud(filePath = FILE_PATH) {
+  if (!isCloudWorkbookSyncEnabled() || filePath !== FILE_PATH || !fs.existsSync(filePath)) {
+    return false;
+  }
+  const client = supabaseClientManager.getClient();
+  if (!client) return false;
+
+  try {
+    const buf = fs.readFileSync(filePath);
+    const { error } = await withTimeout(
+      client.storage.from(CLOUD_STATE_BUCKET).upload(CLOUD_STATE_OBJECT, buf, {
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        cacheControl: '0',
+        upsert: true,
+      }),
+      8000,
+      'Cloud workbook upload'
+    );
+    if (error) {
+      console.warn('[excelservice] Cloud workbook upload failed:', error.message || error);
+      return false;
+    }
+    lastCloudSyncMs = Date.now();
+    const meta = await getCloudWorkbookMetadata();
+    if (meta?.updatedAt) {
+      lastKnownCloudUpdatedAt = meta.updatedAt;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[excelservice] Cloud workbook sync error:', err.message || err);
+    return false;
+  }
+}
+
 /**
  * Safely writes the Excel workbook using an atomic staging file pattern and retry logic.
  * This prevents data corruption and Windows/OneDrive sharing violations.
  */
-async function safeWriteFile(workbook, filePath = FILE_PATH) {
+async function safeWriteFile(workbook, filePath = FILE_PATH, { skipCloudSync = false } = {}) {
   const dir = path.dirname(filePath);
   const tmpPath = path.join(
     dir,
@@ -146,16 +303,20 @@ async function safeWriteFile(workbook, filePath = FILE_PATH) {
         fs.copyFileSync(tmpPath, filePath);
         try {
           fs.unlinkSync(tmpPath);
-        } catch (_) {}
+        } catch (_) { }
       }
     });
+
+    if (!skipCloudSync && filePath === FILE_PATH) {
+      await syncWorkbookToCloud(filePath);
+    }
   } catch (err) {
     // Always clean up temp file on failure
     try {
       if (fs.existsSync(tmpPath)) {
         fs.unlinkSync(tmpPath);
       }
-    } catch (_) {}
+    } catch (_) { }
     throw err;
   }
 }
@@ -165,6 +326,7 @@ function getCellValueString(cell) {
   const val = cell.value;
   if (typeof val === 'string') return val.trim();
   if (typeof val === 'number') return String(val);
+  if (val instanceof Date) return Number.isFinite(val.getTime()) ? val.toISOString() : '';
   if (typeof val === 'object') {
     if (val.text) return String(val.text).trim();
     if (val.result) return String(val.result).trim();
@@ -182,7 +344,26 @@ let isInitialized = false;
  */
 async function ensureInitializedInternal() {
   if (isInitialized && fs.existsSync(FILE_PATH)) {
+    if (IS_SERVERLESS) {
+      await _refreshFromCloudOnRead({ forceCheck: false });
+    }
     return;
+  }
+
+  let restoredFromCloud = false;
+  if (!startupCloudRestoreDone) {
+    startupCloudRestoreDone = true;
+    restoredFromCloud = await restoreWorkbookFromCloud({ onlyIfNewer: false });
+  }
+
+  // On serverless cold starts, seed writable /tmp/tasks.xlsx from read-only bundled tasks.xlsx ONLY if no persistent cloud workbook exists
+  if (!restoredFromCloud && IS_SERVERLESS && !fs.existsSync(FILE_PATH) && fs.existsSync(BUNDLED_FILE_PATH)) {
+    try {
+      await writeBufferAtomically(fs.readFileSync(BUNDLED_FILE_PATH), FILE_PATH);
+      console.log('[excelservice] Seeded temporary serverless workbook from bundled tasks.xlsx');
+    } catch (seedErr) {
+      console.warn('[excelservice] Could not copy bundled tasks.xlsx to temp directory:', seedErr.message);
+    }
   }
 
   if (!fs.existsSync(FILE_PATH)) {
@@ -228,6 +409,7 @@ async function ensureInitializedInternal() {
       { header: 'activationToken', key: 'activationToken', width: 40 },
       { header: 'onboardingEmailStatus', key: 'onboardingEmailStatus', width: 22 },
       { header: 'onboardingEmailSentAt', key: 'onboardingEmailSentAt', width: 25 },
+      { header: 'brevoMessageId', key: 'brevoMessageId', width: 40 },
     ];
 
     // Seed default Admin account and default user
@@ -423,6 +605,15 @@ async function ensureInitializedInternal() {
       { header: 'reporting_manager', key: 'reporting_manager', width: 26 },
       { header: 'updated_by', key: 'updated_by', width: 24 },
       { header: 'updated_at', key: 'updated_at', width: 26 },
+      { header: 'current_address', key: 'current_address', width: 45 },
+      { header: 'permanent_address', key: 'permanent_address', width: 45 },
+      { header: 'college_id', key: 'college_id', width: 24 },
+      { header: 'pan_number', key: 'pan_number', width: 18 },
+      { header: 'aadhaar_number', key: 'aadhaar_number', width: 18 },
+      { header: 'salary', key: 'salary', width: 16 },
+      { header: 'employment_type', key: 'employment_type', width: 22 },
+      { header: 'college_name', key: 'college_name', width: 34 },
+      { header: 'university_name', key: 'university_name', width: 32 },
     ];
 
     // Sheet 15: InternDetails
@@ -450,6 +641,7 @@ async function ensureInitializedInternal() {
       { header: 'internship_role', key: 'internship_role', width: 26 },
       { header: 'internship_status', key: 'internship_status', width: 18 },
       { header: 'updated_at', key: 'updated_at', width: 26 },
+      { header: 'stipend', key: 'stipend', width: 16 },
     ];
 
     // Sheet 16: PreviousEmployment
@@ -1083,9 +1275,38 @@ async function ensureInitializedInternal() {
         needsSave = true;
       }
 
+      const addMissingColumns = (sheetName, columns) => {
+        const sheet = workbook.getWorksheet(sheetName);
+        if (!sheet) return;
+        const existing = new Set();
+        sheet.getRow(1).eachCell((cell) => existing.add(getCellValueString(cell)));
+        columns.forEach((col) => {
+          if (existing.has(col.header)) return;
+          const idx = sheet.columnCount + 1;
+          sheet.getCell(1, idx).value = col.header;
+          sheet.getColumn(idx).width = col.width;
+          existing.add(col.header);
+          needsSave = true;
+        });
+      };
+      addMissingColumns('EmployeeProfiles', [
+        { header: 'current_address', width: 45 }, { header: 'permanent_address', width: 45 },
+        { header: 'college_id', width: 24 }, { header: 'pan_number', width: 18 },
+        { header: 'aadhaar_number', width: 18 }, { header: 'salary', width: 16 },
+        { header: 'employment_type', width: 22 },
+        { header: 'college_name', width: 34 }, { header: 'university_name', width: 32 },
+      ]);
+      addMissingColumns('InternDetails', [{ header: 'stipend', width: 16 }]);
+
       if (needsSave) {
         await syncUserProgressSheet(workbook);
         await safeWriteFile(workbook);
+      } else if (!restoredFromCloud && isCloudWorkbookSyncEnabled()) {
+        // Seed initial cloud snapshot only when none existed yet
+        const cloudMs = await getCloudWorkbookUpdatedMs();
+        if (!cloudMs) {
+          await syncWorkbookToCloud(FILE_PATH);
+        }
       }
     } catch (e) {
       console.error('[excelservice] Error verifying existing tasks.xlsx structure:', e);
@@ -1105,53 +1326,92 @@ async function initExcel() {
 
 // --- USER AUTH FUNCTIONS ---
 
+function _mapUserRow(row) {
+  const rowName = getCellValueString(row.getCell(2)) || 'User';
+  const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
+  const rowUsername = getCellValueString(row.getCell(6)) || rowName.toLowerCase().replace(/\s+/g, '_');
+  return {
+    id: getCellValueString(row.getCell(1)),
+    name: rowName,
+    email: rowEmail,
+    passwordHash: getCellValueString(row.getCell(4)),
+    role: getCellValueString(row.getCell(5)) || 'user',
+    username: rowUsername,
+    department: getCellValueString(row.getCell(7)) || 'IT',
+    position: getCellValueString(row.getCell(8)) || 'Team Specialist',
+    joiningDate: getCellValueString(row.getCell(9)) || '',
+    contactNumber: getCellValueString(row.getCell(10)) || '',
+    resume: getCellValueString(row.getCell(11)) || '',
+    personalEmail: getCellValueString(row.getCell(12)) || rowEmail,
+    accountStatus: getCellValueString(row.getCell(13)) || 'Active',
+    mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
+    tempPasswordExpiresAt: getCellValueString(row.getCell(15)) || '',
+    activationToken: getCellValueString(row.getCell(16)) || '',
+    onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
+    onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
+    brevoMessageId: getCellValueString(row.getCell(19)) || '',
+  };
+}
+
+function _scanUserByActivationToken(sheet, rawToken) {
+  if (!sheet || !rawToken) return null;
+  const target = String(rawToken).trim();
+  const targetLower = target.toLowerCase();
+  const targetHashLower = crypto.createHash('sha256').update(target).digest('hex').toLowerCase();
+  let matchedRow = null;
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber === 1 || matchedRow) return;
+    const storedLower = getCellValueString(row.getCell(16)).trim().toLowerCase();
+    if (storedLower && (storedLower === targetLower || storedLower === targetHashLower)) {
+      matchedRow = row;
+    }
+  });
+  return matchedRow;
+}
+
+async function _refreshFromCloudOnRead({ forceCheck = false } = {}) {
+  if (!isCloudWorkbookSyncEnabled()) return false;
+  const now = Date.now();
+  if (!forceCheck && now - lastCloudMetaCheckMs < 2500) {
+    return false;
+  }
+  lastCloudMetaCheckMs = now;
+  return restoreWorkbookFromCloud({ onlyIfNewer: true });
+}
+
 async function findUserByNameOrEmail(identifier) {
   if (!identifier || typeof identifier !== 'string') return null;
   return withExcelLock(async () => {
     await ensureInitializedInternal();
-    const workbook = new ExcelJS.Workbook();
-    await safeReadFile(workbook);
-    const sheet = workbook.getWorksheet('Users');
-    if (!sheet) return null;
-    let foundUser = null;
+    const scanWorkbook = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      const sheet = workbook.getWorksheet('Users');
+      if (!sheet) return null;
+      let foundUser = null;
+      const target = identifier.trim().toLowerCase();
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || foundUser) return;
+        const rowName = getCellValueString(row.getCell(2)).toLowerCase();
+        const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
+        const rowUsername = getCellValueString(row.getCell(6)).toLowerCase();
+        const isMatch =
+          rowEmail === target ||
+          (rowUsername && rowUsername === target) ||
+          rowName === target ||
+          (rowName && target.length >= 3 && target.includes(rowName)) ||
+          (rowName && rowName.length >= 3 && rowName.includes(target));
+        if (isMatch) {
+          foundUser = _mapUserRow(row);
+        }
+      });
+      return foundUser;
+    };
 
-    const target = identifier.trim().toLowerCase();
-    sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1 || foundUser) return;
-      const rowName = getCellValueString(row.getCell(2)).toLowerCase();
-      const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
-      const rowUsername = getCellValueString(row.getCell(6)).toLowerCase();
-
-      const isMatch =
-        rowEmail === target ||
-        (rowUsername && rowUsername === target) ||
-        rowName === target ||
-        (rowName && target.length >= 3 && target.includes(rowName)) ||
-        (rowName && rowName.length >= 3 && rowName.includes(target));
-
-      if (isMatch) {
-        foundUser = {
-          id: getCellValueString(row.getCell(1)),
-          name: getCellValueString(row.getCell(2)) || 'User',
-          email: rowEmail,
-          passwordHash: getCellValueString(row.getCell(4)),
-          role: getCellValueString(row.getCell(5)) || 'user',
-          username: rowUsername || rowName.replace(/\s+/g, '_'),
-          department: getCellValueString(row.getCell(7)) || 'IT',
-          position: getCellValueString(row.getCell(8)) || 'Team Specialist',
-          joiningDate: getCellValueString(row.getCell(9)) || '',
-          contactNumber: getCellValueString(row.getCell(10)) || '',
-          resume: getCellValueString(row.getCell(11)) || '',
-          personalEmail: getCellValueString(row.getCell(12)) || rowEmail,
-          accountStatus: getCellValueString(row.getCell(13)) || 'Active',
-          mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
-          tempPasswordExpiresAt: getCellValueString(row.getCell(15)) || '',
-          activationToken: getCellValueString(row.getCell(16)) || '',
-          onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
-          onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
-        };
-      }
-    });
+    let foundUser = await scanWorkbook();
+    if ((!foundUser || foundUser.accountStatus === 'Pending Activation') && (await _refreshFromCloudOnRead({ forceCheck: !foundUser }))) {
+      foundUser = await scanWorkbook();
+    }
     return foundUser;
   });
 }
@@ -1174,26 +1434,7 @@ async function findUserById(userId) {
     sheet.eachRow((row, rowNumber) => {
       if (rowNumber === 1 || foundUser) return;
       if (getCellValueString(row.getCell(1)) === target) {
-        foundUser = {
-          id: getCellValueString(row.getCell(1)),
-          name: getCellValueString(row.getCell(2)) || 'User',
-          email: getCellValueString(row.getCell(3)).toLowerCase(),
-          passwordHash: getCellValueString(row.getCell(4)),
-          role: getCellValueString(row.getCell(5)) || 'user',
-          username: getCellValueString(row.getCell(6)),
-          department: getCellValueString(row.getCell(7)) || 'IT',
-          position: getCellValueString(row.getCell(8)) || 'Team Specialist',
-          joiningDate: getCellValueString(row.getCell(9)) || '',
-          contactNumber: getCellValueString(row.getCell(10)) || '',
-          resume: getCellValueString(row.getCell(11)) || '',
-          personalEmail: getCellValueString(row.getCell(12)) || getCellValueString(row.getCell(3)),
-          accountStatus: getCellValueString(row.getCell(13)) || 'Active',
-          mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
-          tempPasswordExpiresAt: getCellValueString(row.getCell(15)) || '',
-          activationToken: getCellValueString(row.getCell(16)) || '',
-          onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
-          onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
-        };
+        foundUser = _mapUserRow(row);
       }
     });
     return foundUser;
@@ -1204,42 +1445,68 @@ async function findUserByActivationToken(token) {
   if (!token) return null;
   return withExcelLock(async () => {
     await ensureInitializedInternal();
-    const workbook = new ExcelJS.Workbook();
-    await safeReadFile(workbook);
-    const sheet = workbook.getWorksheet('Users');
-    if (!sheet) return null;
-    let foundUser = null;
-    const target = String(token).trim();
-    const targetHash = crypto.createHash('sha256').update(target).digest('hex');
+    const scanWorkbook = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      const sheet = workbook.getWorksheet('Users');
+      const matchedRow = _scanUserByActivationToken(sheet, token);
+      return matchedRow ? _mapUserRow(matchedRow) : null;
+    };
 
-    sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1 || foundUser) return;
-      const storedToken = getCellValueString(row.getCell(16));
-      if (storedToken && (storedToken === target || storedToken === targetHash)) {
-        foundUser = {
-          id: getCellValueString(row.getCell(1)),
-          name: getCellValueString(row.getCell(2)) || 'User',
-          email: getCellValueString(row.getCell(3)).toLowerCase(),
-          passwordHash: getCellValueString(row.getCell(4)),
-          role: getCellValueString(row.getCell(5)) || 'user',
-          username: getCellValueString(row.getCell(6)),
-          department: getCellValueString(row.getCell(7)) || 'IT',
-          position: getCellValueString(row.getCell(8)) || 'Team Specialist',
-          joiningDate: getCellValueString(row.getCell(9)) || '',
-          contactNumber: getCellValueString(row.getCell(10)) || '',
-          resume: getCellValueString(row.getCell(11)) || '',
-          personalEmail: getCellValueString(row.getCell(12)) || getCellValueString(row.getCell(3)),
-          accountStatus: getCellValueString(row.getCell(13)) || 'Active',
-          mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
-          tempPasswordExpiresAt: getCellValueString(row.getCell(15)) || '',
-          activationToken: storedToken,
-          onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
-          onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
-          brevoMessageId: getCellValueString(row.getCell(19)) || '',
-        };
-      }
-    });
+    let foundUser = await scanWorkbook();
+    if (!foundUser && (await _refreshFromCloudOnRead({ forceCheck: true }))) {
+      foundUser = await scanWorkbook();
+    }
     return foundUser;
+  });
+}
+
+async function consumeActivationTokenAndActivate({ rawToken, passwordHash }) {
+  if (!rawToken || !passwordHash) {
+    return { status: 'not_found', user: null };
+  }
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    let workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    let sheet = workbook.getWorksheet('Users');
+    let matchedRow = _scanUserByActivationToken(sheet, rawToken);
+
+    if (!matchedRow && (await _refreshFromCloudOnRead({ forceCheck: true }))) {
+      workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      sheet = workbook.getWorksheet('Users');
+      matchedRow = _scanUserByActivationToken(sheet, rawToken);
+    }
+
+    if (!matchedRow) {
+      return { status: 'not_found', user: null };
+    }
+
+    const user = _mapUserRow(matchedRow);
+    if (user.accountStatus === 'Deactivated') {
+      return { status: 'deactivated', user };
+    }
+
+    if (user.tempPasswordExpiresAt) {
+      const expiresAt = Date.parse(user.tempPasswordExpiresAt);
+      if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
+        return { status: 'expired', user };
+      }
+    }
+
+    matchedRow.getCell(4).value = passwordHash;
+    matchedRow.getCell(13).value = 'Active';
+    matchedRow.getCell(14).value = 'false';
+    matchedRow.getCell(15).value = '';
+    matchedRow.getCell(16).value = '';
+    matchedRow.getCell(17).value = 'Activated';
+
+    const updatedUser = _mapUserRow(matchedRow);
+    await syncUserProgressSheet(workbook);
+    await safeWriteFile(workbook);
+
+    return { status: 'activated', user: updatedUser };
   });
 }
 
@@ -2905,40 +3172,36 @@ async function updateEmailLogStatus({ providerMessageId, recipientEmail, status,
     const sheet = workbook.getWorksheet('EmailLogs');
     if (!sheet) return null;
 
-    let targetRow = null;
+    let updated = null;
     const now = new Date().toISOString();
-    const cleanRecipient = String(recipientEmail || '').trim().toLowerCase();
 
-    // First look for exact providerMessageId match; otherwise pick the latest matching recipient row
-    let latestEmailMatch = null;
     sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) return;
+      if (rowNumber === 1 || updated) return;
       const rowMsgId = getCellValueString(row.getCell(6));
       const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
-      if (providerMessageId && rowMsgId === providerMessageId) {
-        targetRow = row;
-      } else if (cleanRecipient && rowEmail === cleanRecipient) {
-        latestEmailMatch = row;
+
+      const matchMsgId = providerMessageId && rowMsgId === providerMessageId;
+      const matchEmail = !providerMessageId && recipientEmail && rowEmail === recipientEmail.toLowerCase();
+
+      if (matchMsgId || matchEmail) {
+        if (status) row.getCell(7).value = status;
+        row.getCell(9).value = now;
+        if (failureReason) row.getCell(10).value = failureReason;
+
+        updated = {
+          id: getCellValueString(row.getCell(1)),
+          employeeId: getCellValueString(row.getCell(2)),
+          recipientEmail: rowEmail,
+          status: getCellValueString(row.getCell(7)),
+          updatedAt: now,
+        };
       }
     });
 
-    if (!targetRow) targetRow = latestEmailMatch;
-    if (!targetRow) return null;
-
-    if (providerMessageId) targetRow.getCell(6).value = providerMessageId;
-    if (status) targetRow.getCell(7).value = status;
-    targetRow.getCell(9).value = now;
-    if (failureReason) targetRow.getCell(10).value = failureReason;
-
-    await safeWriteFile(workbook);
-    return {
-      id: getCellValueString(targetRow.getCell(1)),
-      employeeId: getCellValueString(targetRow.getCell(2)),
-      recipientEmail: getCellValueString(targetRow.getCell(3)).toLowerCase(),
-      providerMessageId: getCellValueString(targetRow.getCell(6)),
-      status: getCellValueString(targetRow.getCell(7)),
-      updatedAt: now,
-    };
+    if (updated) {
+      await safeWriteFile(workbook);
+    }
+    return updated;
   });
 }
 
@@ -4357,6 +4620,15 @@ async function getAllEmployeeProfileRecords() {
         reportingManager: getCellValueString(row.getCell(6)) || '',
         updatedBy: getCellValueString(row.getCell(7)) || '',
         updatedAt: getCellValueString(row.getCell(8)) || '',
+        currentAddress: getCellValueString(row.getCell(9)) || getCellValueString(row.getCell(5)) || '',
+        permanentAddress: getCellValueString(row.getCell(10)) || getCellValueString(row.getCell(5)) || '',
+        collegeId: getCellValueString(row.getCell(11)) || '',
+        panNumber: getCellValueString(row.getCell(12)) || '',
+        aadhaarNumber: getCellValueString(row.getCell(13)) || '',
+        salary: getCellValueString(row.getCell(14)) || '',
+        employmentType: getCellValueString(row.getCell(15)) || '',
+        collegeName: getCellValueString(row.getCell(16)) || '',
+        universityName: getCellValueString(row.getCell(17)) || '',
       });
     });
     return profiles;
@@ -4374,6 +4646,15 @@ async function saveEmployeeProfileRecord({
   dateOfBirth = '',
   gender = '',
   residentialAddress = '',
+  currentAddress = '',
+  permanentAddress = '',
+  collegeId = '',
+  panNumber = '',
+  aadhaarNumber = '',
+  salary = '',
+  employmentType = '',
+  collegeName = '',
+  universityName = '',
   reportingManager = '',
   updatedBy = 'Admin',
 }) {
@@ -4398,6 +4679,15 @@ async function saveEmployeeProfileRecord({
         row.getCell(6).value = reportingManager || '';
         row.getCell(7).value = updatedBy || 'Admin';
         row.getCell(8).value = now;
+        row.getCell(9).value = currentAddress || residentialAddress || '';
+        row.getCell(10).value = permanentAddress || residentialAddress || '';
+        row.getCell(11).value = collegeId || '';
+        row.getCell(12).value = panNumber || '';
+        row.getCell(13).value = aadhaarNumber || '';
+        row.getCell(14).value = salary ?? '';
+        row.getCell(15).value = employmentType || '';
+        row.getCell(16).value = collegeName || '';
+        row.getCell(17).value = universityName || '';
         foundRow = row;
       }
     });
@@ -4412,6 +4702,15 @@ async function saveEmployeeProfileRecord({
         reportingManager || '',
         updatedBy || 'Admin',
         now,
+        currentAddress || residentialAddress || '',
+        permanentAddress || residentialAddress || '',
+        collegeId || '',
+        panNumber || '',
+        aadhaarNumber || '',
+        salary ?? '',
+        employmentType || '',
+        collegeName || '',
+        universityName || '',
       ]);
     }
 
@@ -4425,6 +4724,15 @@ async function saveEmployeeProfileRecord({
       reportingManager: reportingManager || '',
       updatedBy: updatedBy || 'Admin',
       updatedAt: now,
+      currentAddress: currentAddress || residentialAddress || '',
+      permanentAddress: permanentAddress || residentialAddress || '',
+      collegeId: collegeId || '',
+      panNumber: panNumber || '',
+      aadhaarNumber: aadhaarNumber || '',
+      salary: salary ?? '',
+      employmentType: employmentType || '',
+      collegeName: collegeName || '',
+      universityName: universityName || '',
     };
   });
 }
@@ -4465,6 +4773,7 @@ async function getInternDetailsRecord(employeeId) {
           internshipRole: getCellValueString(row.getCell(20)),
           internshipStatus: getCellValueString(row.getCell(21)) || 'Active',
           updatedAt: getCellValueString(row.getCell(22)),
+          stipend: getCellValueString(row.getCell(23)),
         };
       }
     });
@@ -4505,6 +4814,7 @@ async function saveInternDetailsRecord(employeeId, details = {}) {
       details.internshipRole || '',
       details.internshipStatus || 'Active',
       now,
+      details.stipend ?? '',
     ];
 
     let foundRow = null;
@@ -4543,6 +4853,7 @@ async function saveInternDetailsRecord(employeeId, details = {}) {
       internshipRole: vals[19],
       internshipStatus: vals[20],
       updatedAt: now,
+      stipend: vals[22],
     };
   });
 }
@@ -4717,6 +5028,7 @@ module.exports = {
   findUserByNameOrEmail,
   findUserById,
   findUserByActivationToken,
+  consumeActivationTokenAndActivate,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,

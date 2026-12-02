@@ -1,9 +1,15 @@
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const STATE_STORE_FILE = path.join(__dirname, '.oauth_state_store.json');
-const CREDENTIALS_FILE = path.join(__dirname, '.credentials.json');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const STATE_STORE_FILE = IS_SERVERLESS
+  ? path.join(os.tmpdir(), '.oauth_state_store.json')
+  : path.join(__dirname, '.oauth_state_store.json');
+const CREDENTIALS_FILE = IS_SERVERLESS
+  ? path.join(os.tmpdir(), '.credentials.json')
+  : path.join(__dirname, '.credentials.json');
 const ENV_FILE = path.join(__dirname, '.env');
 const STATE_TTL_MS = 15 * 60 * 1000; // 15 minutes TTL
 
@@ -279,18 +285,22 @@ class OAuthStateManager {
       };
     }
 
-    // 4. Server-Side State Registry Check
+    // 4. Server-Side State Registry Check (with cookie-bound HMAC verification across serverless containers)
     const activeEntry = this.activeStates.get(stateId);
+    const cookieStateId = req?.cookies?.workly_oauth_state;
+
     if (!activeEntry) {
-      return {
-        valid: false,
-        code: 'STATE_NOT_FOUND',
-        error: 'State token is unknown or was already consumed. Please start authorization from /api/google-drive/auth.',
-      };
+      const canUseStatelessCookie = IS_SERVERLESS && Boolean(cookieStateId) && cookieStateId === stateId;
+      if (!canUseStatelessCookie) {
+        return {
+          valid: false,
+          code: 'STATE_NOT_FOUND',
+          error: 'State token is unknown or was already consumed. Please start authorization from /api/google-drive/auth.',
+        };
+      }
     }
 
     // 5. Browser Session Cookie Validation (Defense in Depth)
-    const cookieStateId = req?.cookies?.workly_oauth_state;
     if (cookieStateId && cookieStateId !== stateId) {
       console.warn(`[OAuthStateManager] Cookie state (${cookieStateId}) does not match query state (${stateId}).`);
       return {
@@ -316,7 +326,7 @@ class OAuthStateManager {
     return {
       valid: true,
       stateId,
-      metadata: activeEntry.metadata || {},
+      metadata: activeEntry?.metadata || {},
     };
   }
 

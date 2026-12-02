@@ -47,8 +47,20 @@ function isProductionRuntime() {
   return (
     process.env.NODE_ENV === 'production' ||
     String(process.env.RENDER || '').toLowerCase() === 'true' ||
-    Boolean(sanitizeBaseUrl(process.env.RENDER_EXTERNAL_URL))
+    Boolean(sanitizeBaseUrl(process.env.RENDER_EXTERNAL_URL)) ||
+    String(process.env.VERCEL || '') === '1' ||
+    ['production', 'preview'].includes(String(process.env.VERCEL_ENV || '').toLowerCase()) ||
+    Boolean((process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '').trim())
   );
+}
+
+function normalizeHostEnvUrl(rawHost) {
+  const host = String(rawHost || '').trim();
+  if (!host) return '';
+  if (host.startsWith('http://') || host.startsWith('https://')) {
+    return sanitizeBaseUrl(host);
+  }
+  return sanitizeBaseUrl(`https://${host}`);
 }
 
 function extractRequestOrigin(req) {
@@ -62,7 +74,7 @@ function extractRequestOrigin(req) {
       const u = new URL(referer);
       const refOrigin = sanitizeBaseUrl(`${u.protocol}//${u.host}`);
       if (refOrigin) return refOrigin;
-    } catch (_) {}
+    } catch (_) { }
   }
 
   const forwardedHost = (req.headers?.['x-forwarded-host'] || '').split(',')[0].trim();
@@ -75,41 +87,99 @@ function extractRequestOrigin(req) {
   return '';
 }
 
+// function resolveFrontendUrl({ req = null, overrideUrl = '' } = {}) {
+//   const envCandidates = [
+//     sanitizeBaseUrl(overrideUrl),
+//     sanitizeBaseUrl(process.env.FRONTEND_URL),
+//     sanitizeBaseUrl(process.env.EMPLOYEE_PORTAL_URL),
+//     sanitizeBaseUrl(process.env.FRONTEND_BASE_URL),
+//   ].filter(Boolean);
+
+//   const vercelProdUrl = normalizeHostEnvUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+//   const vercelUrl = normalizeHostEnvUrl(process.env.VERCEL_URL);
+//   const renderUrl = sanitizeBaseUrl(process.env.RENDER_EXTERNAL_URL);
+//   const reqOrigin = extractRequestOrigin(req);
+
+//   const prodMode = isProductionRuntime() || (Boolean(reqOrigin) && !isLocalUrl(reqOrigin));
+
+//   // If a real non-local portal/frontend URL is explicitly configured (e.g. FRONTEND_URL=https://your-app.vercel.app),
+//   // prefer it ahead of platform-injected URLs, and always require non-local in production.
+//   const nonLocalCandidates = [...envCandidates, vercelProdUrl, vercelUrl, renderUrl, reqOrigin].filter(
+//     (u) => Boolean(u) && !isLocalUrl(u)
+//   );
+
+//   if (prodMode) {
+//     if (nonLocalCandidates.length > 0) {
+//       return nonLocalCandidates[0];
+//     }
+//     throw new Error(
+//       'Production FRONTEND_URL is not configured. Refusing to generate localhost activation link in production.'
+//     );
+//   }
+
+//   // Local development mode: prefer configured non-local deployed portal URL if set, else local env / request origin
+//   if (nonLocalCandidates.length > 0) {
+//     return nonLocalCandidates[0];
+//   }
+//   const localCandidates = [...envCandidates, reqOrigin, 'http://localhost:5173'].filter(Boolean);
+//   return localCandidates[0];
+// }
+
 function resolveFrontendUrl({ req = null, overrideUrl = '' } = {}) {
   const envCandidates = [
-    sanitizeBaseUrl(overrideUrl),
-    sanitizeBaseUrl(process.env.FRONTEND_URL),
-    sanitizeBaseUrl(process.env.EMPLOYEE_PORTAL_URL),
-    sanitizeBaseUrl(process.env.FRONTEND_BASE_URL),
-  ].filter(Boolean);
+    overrideUrl,
+    process.env.FRONTEND_URL,
+    process.env.EMPLOYEE_PORTAL_URL,
+    process.env.FRONTEND_BASE_URL,
+  ].map(sanitizeBaseUrl).filter(Boolean);
 
+  const vercelProdUrl = normalizeHostEnvUrl(
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+  );
+
+  const vercelUrl = normalizeHostEnvUrl(process.env.VERCEL_URL);
   const renderUrl = sanitizeBaseUrl(process.env.RENDER_EXTERNAL_URL);
   const reqOrigin = extractRequestOrigin(req);
 
-  const prodMode = isProductionRuntime() || (Boolean(reqOrigin) && !isLocalUrl(reqOrigin));
+  const prodMode = isProductionRuntime() ||
+    (Boolean(reqOrigin) && !isLocalUrl(reqOrigin));
 
-  // If a real non-local portal/frontend URL is explicitly configured (e.g. EMPLOYEE_PORTAL_URL=https://attendaceflow.onrender.com),
-  // prefer it ahead of localhost fallbacks even during local testing, and always require non-local in production.
-  const nonLocalCandidates = [...envCandidates, renderUrl, reqOrigin].filter(
-    (u) => Boolean(u) && !isLocalUrl(u)
-  );
+  const isPreview = String(process.env.VERCEL_ENV || '').toLowerCase() === 'preview';
 
   if (prodMode) {
-    if (nonLocalCandidates.length > 0) {
-      return nonLocalCandidates[0];
-    }
+    const productionCandidates = [
+      ...envCandidates,
+      ...(isPreview ? [reqOrigin, vercelUrl, vercelProdUrl] : [vercelProdUrl, vercelUrl]),
+      renderUrl,
+      reqOrigin,
+    ].filter(Boolean);
+
+    const productionUrl = productionCandidates.find(
+      (url) => !isLocalUrl(url)
+    );
+
+    if (productionUrl) return productionUrl;
+
     throw new Error(
-      'Production FRONTEND_URL is not configured. Refusing to generate localhost activation link in production.'
+      'Production FRONTEND_URL is not configured. Refusing to generate localhost activation link.'
     );
   }
 
-  // Local development mode: prefer configured non-local deployed portal URL if set, else local env / request origin
-  if (nonLocalCandidates.length > 0) {
-    return nonLocalCandidates[0];
+  // LOCAL DEVELOPMENT:
+  // Prefer explicitly configured local frontend URLs.
+  const localEnvUrl = envCandidates.find(isLocalUrl);
+
+  if (localEnvUrl) return localEnvUrl;
+
+  // Otherwise use the local request origin.
+  if (reqOrigin && isLocalUrl(reqOrigin)) {
+    return reqOrigin;
   }
-  const localCandidates = [...envCandidates, reqOrigin, 'http://localhost:5173'].filter(Boolean);
-  return localCandidates[0];
+
+  // Local fallback.
+  return 'http://localhost:5173';
 }
+
 
 function buildActivationUrl({ req = null, portalUrl = '', activationToken } = {}) {
   if (!activationToken) {

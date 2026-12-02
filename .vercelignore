@@ -1,0 +1,14 @@
+node_modules
+frontend/vite-project/node_modules
+backend/node_modules
+backend/uploads
+.env
+backend/.env
+.credentials.json
+backend/.credentials.json
+.oauth_state_store.json
+backend/.oauth_state_store.json
+*.bak
+*.tmp
+*.log
+scratch
