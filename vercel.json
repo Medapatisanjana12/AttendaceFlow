@@ -1,25 +1,56 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm --prefix frontend/vite-project install && npm --prefix frontend/vite-project run build && npm --prefix backend install --omit=dev",
-  "outputDirectory": "frontend/vite-project/dist",
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "{backend/*.js,backend/package.json,backend/tasks.xlsx}",
-      "maxDuration": 60
+  "services": {
+    "backend": {
+      "root": "backend",
+      "framework": "express",
+      "entrypoint": "server.js",
+      "installCommand": "npm install --omit=dev",
+      "functions": {
+        "server.js": {
+          "includeFiles": "{*.js,package.json,tasks.xlsx}",
+          "maxDuration": 60
+        }
+      }
+    },
+    "vite-project": {
+      "root": "frontend/vite-project",
+      "framework": "vite",
+      "installCommand": "npm install",
+      "buildCommand": "npm run build",
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/((?!assets/|favicon\\.svg$|icons\\.svg$).*)",
+          "destination": "/index.html"
+        }
+      ]
     }
   },
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index.js"
+      "destination": {
+        "service": "backend"
+      }
     },
     {
       "source": "/uploads/(.*)",
-      "destination": "/api/index.js"
+      "destination": {
+        "service": "backend"
+      }
     },
     {
-      "source": "/((?!api/|uploads/|assets/).*)",
-      "destination": "/index.html"
+      "source": "/oauth2callback",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "vite-project"
+      }
     }
   ]
 }
