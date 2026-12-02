@@ -1,6 +1,6 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
-const { resolveFrontendUrl, buildActivationUrl } = require('./urlConfig');
+const { resolveFrontendUrl, buildActivationUrl, buildPasswordResetUrl } = require('./urlConfig');
 
 class EmailService {
   constructor() {
@@ -49,7 +49,13 @@ class EmailService {
     const secureRaw = String(process.env.SMTP_SECURE || 'true').trim().toLowerCase();
     const secure = secureRaw === 'true' || port === 465;
     const user = (process.env.SMTP_USER || process.env.EMAIL_USERNAME || '').trim();
-    const rawPass = (process.env.SMTP_APP_PASSWORD || process.env.SMTP_PASS || process.env.EMAIL_PASSWORD || '').trim();
+    const rawPass = (
+      process.env.SMTP_APP_PASSWORD ||
+      process.env.SMTP_PASSWORD ||
+      process.env.SMTP_PASS ||
+      process.env.EMAIL_PASSWORD ||
+      ''
+    ).trim();
     const pass = rawPass.replace(/\s+/g, '');
     const fromName = (process.env.EMAIL_FROM_NAME || 'AIMV Tech HR Team').trim();
     const configured = Boolean(
@@ -734,6 +740,212 @@ AIMV Tech HR Team`;
       activationLink,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Generates responsive HTML email for self-service Password Reset.
+   */
+  generatePasswordResetHtml({ userName, officialEmail, resetUrl, portalUrl, expiresMinutes = 30 }) {
+    return `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIMV Tech – Reset Your Portal Password</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0F172A; line-height: 1.6;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F8FAFC; padding: 40px 15px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; background-color: #FFFFFF; border-radius: 8px; border: 1px solid #E2E8F0; overflow: hidden;">
+          <tr>
+            <td style="background-color: #0F172A; padding: 24px 32px; text-align: left; border-bottom: 2px solid #F97316;">
+              <span style="color: #FFFFFF; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">AIMV <span style="color: #F97316;">Tech</span></span>
+              <span style="display: block; color: #94A3B8; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px;">Password Reset Request</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 32px;">
+              <h2 style="margin: 0 0 14px 0; font-size: 18px; font-weight: 700; color: #0F172A;">Hello ${userName || 'Team Member'},</h2>
+              <p style="margin: 0 0 18px 0; font-size: 14px; color: #334155;">
+                We received a request to reset the password for your AIMV Tech portal account (<strong>${officialEmail}</strong>).
+              </p>
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 26px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="${resetUrl}" target="_blank" style="background-color: #F97316; color: #FFFFFF; text-decoration: none; padding: 13px 32px; border-radius: 6px; font-size: 14px; font-weight: 700; display: inline-block;">RESET MY PASSWORD</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin: 0 0 18px 0; font-size: 12px; color: #64748B; word-break: break-all;">
+                <strong>Direct reset link:</strong><br />
+                <a href="${resetUrl}" style="color: #2563EB; text-decoration: underline;">${resetUrl}</a>
+              </p>
+              <div style="background-color: #FFFBEB; border-left: 4px solid #F59E0B; padding: 12px 16px; border-radius: 4px; font-size: 12px; color: #92400E; margin-bottom: 18px;">
+                This link expires in <strong>${expiresMinutes} minutes</strong> and can only be used once. If you did not request a password reset, you can safely ignore this email.
+              </div>
+              <p style="margin: 0; font-size: 13px; color: #334155;">
+                Portal: <a href="${portalUrl}" style="color: #2563EB; text-decoration: none;">${portalUrl}</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  generatePasswordResetText({ userName, officialEmail, resetUrl, portalUrl, expiresMinutes = 30 }) {
+    return `Hello ${userName || 'Team Member'},
+
+We received a request to reset the password for your AIMV Tech portal account (${officialEmail}).
+
+Reset your password using the link below (valid for ${expiresMinutes} minutes, single use):
+${resetUrl}
+
+Portal: ${portalUrl}
+
+If you did not request this password reset, you can safely ignore this email.
+
+Regards,
+AIMV Tech Support`;
+  }
+
+  /**
+   * Shared transactional email dispatcher: Gmail SMTP (port 465 + STARTTLS 587 fallback)
+   * with Resend HTTPS fallback when configured.
+   */
+  async _sendTransactionalEmail({ recipientEmail, subject, html, text, linkUrl = '' }) {
+    const recipient = String(recipientEmail || '').trim().toLowerCase();
+    const smtp = this.getSmtpTransporter();
+    if (smtp) {
+      const fromHeader = `"${smtp.config.fromName.replace(/"/g, '')}" <${smtp.config.user}>`;
+      const mailPayload = { from: fromHeader, to: recipient, subject, html, text };
+      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+      const activeTransport = isServerless ? this._createSmtpTransport(smtp.config) : smtp.transporter;
+      try {
+        let info;
+        try {
+          info = await activeTransport.sendMail(mailPayload);
+        } catch (primaryErr) {
+          if (this._isConnectionFailure(primaryErr) && smtp.config.port !== 587) {
+            const fallbackTransport = this._createSmtpTransport(smtp.config, {
+              port: 587,
+              secure: false,
+              requireTLS: true,
+            });
+            try {
+              info = await fallbackTransport.sendMail(mailPayload);
+            } finally {
+              try { fallbackTransport.close(); } catch (_) {}
+            }
+          } else {
+            throw primaryErr;
+          }
+        }
+        const accepted = Array.isArray(info?.accepted) ? info.accepted : [];
+        if (accepted.length === 0) {
+          throw new Error('SMTP server did not accept the recipient address.');
+        }
+        return {
+          success: true,
+          status: 'Accepted',
+          provider: 'gmail_smtp',
+          messageId: info?.messageId || null,
+          recipient,
+          sender: smtp.config.user,
+          subject,
+        };
+      } catch (err) {
+        const safeError = this.sanitizeError(err);
+        console.error('[EmailService] Transactional SMTP error:', safeError);
+        const resendClient = this.getClient();
+        if (resendClient) {
+          const fallback = await this.sendViaResendFallback({
+            client: resendClient,
+            personalEmail: recipient,
+            subject,
+            html,
+            text,
+            activationLink: linkUrl,
+          });
+          if (fallback.success) return fallback;
+        }
+        return {
+          success: false,
+          status: 'Failed',
+          provider: 'gmail_smtp',
+          error: safeError,
+          recipient,
+          sender: smtp.config.user,
+          subject,
+        };
+      } finally {
+        if (isServerless && activeTransport) {
+          try { activeTransport.close(); } catch (_) {}
+        }
+      }
+    }
+
+    const resendClient = this.getClient();
+    if (resendClient) {
+      return this.sendViaResendFallback({
+        client: resendClient,
+        personalEmail: recipient,
+        subject,
+        html,
+        text,
+        activationLink: linkUrl,
+      });
+    }
+
+    return {
+      success: false,
+      status: 'Failed',
+      provider: 'none',
+      error: 'Email delivery service is not configured (missing SMTP or Resend credentials).',
+      recipient,
+      sender: 'noreply',
+      subject,
+    };
+  }
+
+  /**
+   * Sends a password reset email via Gmail SMTP with Resend HTTPS fallback when configured.
+   */
+  async sendPasswordResetEmail({ userName, recipientEmail, officialEmail, resetToken, req = null }) {
+    if (!recipientEmail) {
+      throw new Error('Recipient email address is required to deliver password reset instructions.');
+    }
+
+    const recipient = recipientEmail.trim().toLowerCase();
+    const portalUrl = resolveFrontendUrl({ req });
+    const resetUrl = buildPasswordResetUrl({ req, portalUrl, resetToken });
+    const subject = 'Password Reset Request – AIMV Tech Portal';
+    const html = this.generatePasswordResetHtml({
+      userName,
+      officialEmail: officialEmail || recipient,
+      resetUrl,
+      portalUrl,
+      expiresMinutes: 30,
+    });
+    const text = this.generatePasswordResetText({
+      userName,
+      officialEmail: officialEmail || recipient,
+      resetUrl,
+      portalUrl,
+      expiresMinutes: 30,
+    });
+
+    return this._sendTransactionalEmail({
+      recipientEmail: recipient,
+      subject,
+      html,
+      text,
+      linkUrl: resetUrl,
+    });
   }
 
   /**

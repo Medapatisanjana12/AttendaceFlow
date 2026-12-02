@@ -1,6 +1,70 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
+
+function EyeIcon({ open }) {
+  if (open) {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function PasswordInputField({
+  label,
+  labelRight = null,
+  value,
+  onChange,
+  placeholder = '••••••••',
+  required = true,
+  minLength,
+  disabled = false,
+  autoComplete,
+}) {
+  const [showPassword, setShowPassword] = useState(false);
+
+  return (
+    <div className="input-group">
+      <div className="auth-label-row">
+        <label>{label}</label>
+        {labelRight}
+      </div>
+      <div className="password-input-wrapper">
+        <input
+          type={showPassword ? 'text' : 'password'}
+          className="password-input-with-toggle"
+          placeholder={placeholder}
+          value={value}
+          onChange={onChange}
+          required={required}
+          minLength={minLength}
+          disabled={disabled}
+          autoComplete={autoComplete}
+        />
+        <button
+          type="button"
+          className="password-toggle-btn"
+          onClick={() => setShowPassword((prev) => !prev)}
+          aria-label={showPassword ? 'Hide password' : 'Show password'}
+          title={showPassword ? 'Hide password' : 'Show password'}
+          disabled={disabled}
+        >
+          <EyeIcon open={showPassword} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export default function AuthModal({
   isOpen,
@@ -8,10 +72,13 @@ export default function AuthModal({
   initialPortal = 'user',
   adminOnly = false,
   initialRegisterMode = false,
+  initialResetToken = '',
+  onResetCompleted,
   onLoginSuccess,
 }) {
   const [loginPortal, setLoginPortal] = useState(adminOnly ? 'admin' : initialPortal);
   const [isRegisterMode, setIsRegisterMode] = useState(initialRegisterMode);
+  const [viewMode, setViewMode] = useState(initialResetToken ? 'reset' : 'auth'); // 'auth' | 'forgot' | 'reset'
 
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -28,21 +95,85 @@ export default function AuthModal({
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
-  // Sync portal when initialPortal, adminOnly, or initialRegisterMode changes
+  // Self-Service Forgot / Reset Password State
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [resetVerifyLoading, setResetVerifyLoading] = useState(false);
+  const [resetVerifyError, setResetVerifyError] = useState('');
+  const [resetTargetAccount, setResetTargetAccount] = useState(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const preservePostResetRef = useRef(false);
+
+  // Sync portal & reset token when modal opens or props change
   useEffect(() => {
-    if (isOpen) {
-      setLoginPortal(adminOnly ? 'admin' : initialPortal);
-      setIsRegisterMode(adminOnly ? false : Boolean(initialRegisterMode));
+    if (!isOpen) return;
+
+    setLoginPortal(adminOnly ? 'admin' : initialPortal);
+    setIsRegisterMode(adminOnly || initialResetToken ? false : Boolean(initialRegisterMode));
+
+    if (initialResetToken) {
+      setViewMode('reset');
+      setMustResetPassword(false);
       setError('');
       setSuccessMsg('');
-      setName('');
-      setUsername('');
-      setEmail('');
-      setPassword('');
-      setNewPassword('');
-      setConfirmNewPassword('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetVerifyError('');
+      setResetTargetAccount(null);
+      return;
     }
-  }, [isOpen, initialPortal, adminOnly, initialRegisterMode]);
+
+    if (preservePostResetRef.current) {
+      preservePostResetRef.current = false;
+      setViewMode('auth');
+      setMustResetPassword(false);
+      return;
+    }
+
+    setViewMode('auth');
+    setMustResetPassword(false);
+    setError('');
+    setSuccessMsg('');
+    setName('');
+    setUsername('');
+    setEmail('');
+    setPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setForgotIdentifier('');
+  }, [isOpen, initialPortal, adminOnly, initialRegisterMode, initialResetToken]);
+
+  // Verify email reset token whenever viewing 'reset' mode
+  useEffect(() => {
+    if (!isOpen || !initialResetToken || viewMode !== 'reset') return;
+
+    let cancelled = false;
+    setResetVerifyLoading(true);
+    setResetVerifyError('');
+    setResetTargetAccount(null);
+
+    axios
+      .post(`${API_BASE_URL}/auth/verify-reset-token`, { token: initialResetToken })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.data?.valid && res.data?.account) {
+          setResetTargetAccount(res.data.account);
+        } else {
+          setResetVerifyError(res.data?.error || 'Invalid or expired password reset link.');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResetVerifyError(err.response?.data?.error || 'Invalid or expired password reset link.');
+      })
+      .finally(() => {
+        if (!cancelled) setResetVerifyLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, initialResetToken, viewMode]);
 
   // Keyboard escape listener to close modal
   useEffect(() => {
@@ -68,6 +199,21 @@ export default function AuthModal({
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const openForgotPasswordView = () => {
+    setError('');
+    setSuccessMsg('');
+    const currentEmail = email.trim();
+    setForgotIdentifier(currentEmail.includes('@') ? currentEmail : '');
+    setViewMode('forgot');
+  };
+
+  const returnToSignIn = () => {
+    setError('');
+    setSuccessMsg('');
+    setViewMode('auth');
+    setIsRegisterMode(false);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -126,6 +272,88 @@ export default function AuthModal({
       } else {
         setError(err.message || 'Something went wrong during sign in');
       }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleForgotPasswordSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    const cleanEmail = forgotIdentifier.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setError('Please enter a valid registered email address.');
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      const res = await axios.post(`${API_BASE_URL}/auth/forgot-password`, {
+        email: cleanEmail,
+        portal: adminOnly ? 'admin' : loginPortal,
+      });
+      setSuccessMsg(
+        res.data?.message ||
+          'If that email address is registered with an active account, password reset instructions have been sent.'
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+          'Unable to send password reset instructions right now. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const resetHasMinLen = resetNewPassword.length >= 8;
+  const resetHasLetter = /[A-Za-z]/.test(resetNewPassword);
+  const resetHasNumber = /\d/.test(resetNewPassword);
+  const resetPasswordStrong = resetHasMinLen && resetHasLetter && resetHasNumber;
+
+  const handleCompleteResetSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    if (!resetPasswordStrong) {
+      setError('Password must be at least 8 characters long and include both letters and numbers.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      const res = await axios.post(`${API_BASE_URL}/auth/reset-password`, {
+        token: initialResetToken,
+        newPassword: resetNewPassword,
+        confirmPassword: resetConfirmPassword,
+      });
+
+      const updatedEmail = res.data?.email || resetTargetAccount?.email || '';
+      setEmail(updatedEmail);
+      setPassword('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setSuccessMsg(
+        res.data?.message ||
+          'Your password has been reset successfully. Please sign in with your new password.'
+      );
+      preservePostResetRef.current = true;
+
+      if (onResetCompleted) {
+        onResetCompleted(res.data);
+      } else {
+        setViewMode('auth');
+      }
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to reset password. Please request a new link.');
     } finally {
       setIsSubmitting(false);
     }
@@ -196,14 +424,18 @@ export default function AuthModal({
             <span className="auth-modal-brand-name">Workly</span>
           </div>
           <span className="auth-modal-badge">
-            {adminOnly ? 'Administrator Portal' : 'Member Workspace'}
+            {viewMode === 'reset'
+              ? 'Password Recovery'
+              : adminOnly
+                ? 'Administrator Portal'
+                : 'Member Workspace'}
           </span>
         </div>
 
         {mustResetPassword ? (
           <div className="auth-first-reset-container">
             <div className="auth-modal-title-group">
-              <span className="first-login-pill">🔒 First-Time Account Setup</span>
+              <span className="first-login-pill">First-Time Account Setup</span>
               <h2>Set Permanent Password</h2>
               <p className="subtitle">
                 Welcome to Workly{tempUser?.name ? `, ${tempUser.name}` : ''}! For security, please replace your temporary password with a new permanent password to access your dashboard.
@@ -214,49 +446,195 @@ export default function AuthModal({
             {successMsg && <div className="alert success">{successMsg}</div>}
 
             <form onSubmit={handleResetPasswordSubmit} className="auth-form auth-modal-form">
-              <div className="input-group">
-                <label>Current Temporary Password</label>
-                <input
-                  type="password"
-                  placeholder="Enter temporary password"
-                  value={currentTempPassword}
-                  onChange={(e) => setCurrentTempPassword(e.target.value)}
-                  required
-                />
-              </div>
+              <PasswordInputField
+                label="Current Temporary Password"
+                placeholder="Enter temporary password"
+                value={currentTempPassword}
+                onChange={(e) => setCurrentTempPassword(e.target.value)}
+                autoComplete="current-password"
+              />
 
-              <div className="input-group">
-                <label>New Permanent Password <span className="required-star">*</span></label>
-                <input
-                  type="password"
-                  placeholder="Min 6 characters (e.g. MySecret#2026)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  minLength={6}
-                  required
-                />
-              </div>
+              <PasswordInputField
+                label={
+                  <>
+                    New Permanent Password <span className="required-star">*</span>
+                  </>
+                }
+                placeholder="Min 6 characters (e.g. MySecret#2026)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={6}
+                autoComplete="new-password"
+              />
 
-              <div className="input-group">
-                <label>Confirm Permanent Password <span className="required-star">*</span></label>
-                <input
-                  type="password"
-                  placeholder="Re-type new permanent password"
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  minLength={6}
-                  required
-                />
-              </div>
+              <PasswordInputField
+                label={
+                  <>
+                    Confirm Permanent Password <span className="required-star">*</span>
+                  </>
+                }
+                placeholder="Re-type new permanent password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                minLength={6}
+                autoComplete="new-password"
+              />
 
               <button
                 type="submit"
                 disabled={isSubmitting}
                 className="btn-primary full-width auth-modal-submit"
               >
-                {isSubmitting ? 'Securing Account...' : 'Set Password & Enter Dashboard →'}
+                {isSubmitting ? 'Securing Account...' : 'Set Password & Enter Dashboard ->'}
               </button>
             </form>
+          </div>
+        ) : viewMode === 'forgot' ? (
+          <div className="auth-forgot-container">
+            <div className="auth-modal-title-group">
+              <h2>Reset Your Password</h2>
+              <p className="subtitle">
+                Enter your registered email address and we&apos;ll send a single-use password reset link valid for 30 minutes.
+              </p>
+            </div>
+
+            {error && <div className="alert error">{error}</div>}
+            {successMsg && <div className="alert success">{successMsg}</div>}
+
+            <form onSubmit={handleForgotPasswordSubmit} className="auth-form auth-modal-form">
+              <div className="input-group">
+                <label>{adminOnly ? 'Registered Admin Email' : 'Registered Email Address'}</label>
+                <input
+                  type="email"
+                  placeholder={adminOnly ? 'admin@company.com' : 'you@company.com'}
+                  value={forgotIdentifier}
+                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  required
+                  disabled={isSubmitting}
+                  autoComplete="email"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={
+                  adminOnly
+                    ? 'btn-admin full-width auth-modal-submit'
+                    : 'btn-primary full-width auth-modal-submit'
+                }
+              >
+                {isSubmitting ? 'Sending Reset Link...' : 'Send Password Reset Link'}
+              </button>
+            </form>
+
+            <div className="auth-modal-back-row">
+              <button type="button" className="auth-back-link" onClick={returnToSignIn}>
+                &larr; Back to Sign In
+              </button>
+            </div>
+          </div>
+        ) : viewMode === 'reset' ? (
+          <div className="auth-reset-token-container">
+            <div className="auth-modal-title-group">
+              <h2>Create New Password</h2>
+              <p className="subtitle">
+                Choose a strong new password (at least 8 characters with letters and numbers) for your AIMV Tech account.
+              </p>
+            </div>
+
+            {resetVerifyLoading ? (
+              <div style={{ textAlign: 'center', padding: '28px 12px', color: '#64748B', fontSize: '14px' }}>
+                Verifying your password reset link...
+              </div>
+            ) : resetVerifyError ? (
+              <>
+                <div className="alert error">{resetVerifyError}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
+                  <button
+                    type="button"
+                    className="btn-primary full-width"
+                    onClick={() => {
+                      setResetVerifyError('');
+                      setError('');
+                      setViewMode('forgot');
+                    }}
+                  >
+                    Request a New Reset Link
+                  </button>
+                  <button type="button" className="auth-back-link" onClick={returnToSignIn}>
+                    &larr; Back to Sign In
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {resetTargetAccount && (
+                  <div className="auth-reset-account-pill">
+                    Resetting password for <strong>{resetTargetAccount.name}</strong> ({resetTargetAccount.email})
+                  </div>
+                )}
+
+                {error && <div className="alert error">{error}</div>}
+                {successMsg && <div className="alert success">{successMsg}</div>}
+
+                <form onSubmit={handleCompleteResetSubmit} className="auth-form auth-modal-form">
+                  <PasswordInputField
+                    label={
+                      <>
+                        New Password <span className="required-star">*</span>
+                      </>
+                    }
+                    placeholder="At least 8 chars (letters & numbers)"
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    minLength={8}
+                    disabled={isSubmitting}
+                    autoComplete="new-password"
+                  />
+
+                  <div className="password-strength-checklist" aria-live="polite">
+                    <span className={`password-strength-rule ${resetHasMinLen ? 'met' : ''}`}>
+                      {resetHasMinLen ? '✓' : '○'} 8+ characters
+                    </span>
+                    <span className={`password-strength-rule ${resetHasLetter ? 'met' : ''}`}>
+                      {resetHasLetter ? '✓' : '○'} At least 1 letter
+                    </span>
+                    <span className={`password-strength-rule ${resetHasNumber ? 'met' : ''}`}>
+                      {resetHasNumber ? '✓' : '○'} At least 1 number
+                    </span>
+                  </div>
+
+                  <PasswordInputField
+                    label={
+                      <>
+                        Confirm New Password <span className="required-star">*</span>
+                      </>
+                    }
+                    placeholder="Re-type your new password"
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    minLength={8}
+                    disabled={isSubmitting}
+                    autoComplete="new-password"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="btn-primary full-width auth-modal-submit"
+                  >
+                    {isSubmitting ? 'Updating Password...' : 'Update Password & Return to Sign In'}
+                  </button>
+                </form>
+
+                <div className="auth-modal-back-row">
+                  <button type="button" className="auth-back-link" onClick={returnToSignIn}>
+                    &larr; Back to Sign In
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <>
@@ -313,7 +691,7 @@ export default function AuthModal({
                     <label>Full Name</label>
                     <input
                       type="text"
-                      placeholder="e.g. Jessica Taylor"
+                      placeholder="e.g. Alex Rivera"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       required
@@ -324,7 +702,7 @@ export default function AuthModal({
                     <label>Username</label>
                     <input
                       type="text"
-                      placeholder="e.g. jessica (unique handle)"
+                      placeholder="e.g. alex.rivera (unique handle)"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       required
@@ -338,7 +716,7 @@ export default function AuthModal({
                 <input
                   type={adminOnly ? 'email' : 'text'}
                   placeholder={
-                    adminOnly ? 'admin@company.com' : 'jessica or jessica12@gmail.com'
+                    adminOnly ? 'admin@company.com' : 'alex.rivera or alex@company.com'
                   }
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -346,16 +724,24 @@ export default function AuthModal({
                 />
               </div>
 
-              <div className="input-group">
-                <label>Password</label>
-                <input
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </div>
+              <PasswordInputField
+                label="Password"
+                labelRight={
+                  !isRegisterMode ? (
+                    <button
+                      type="button"
+                      className="auth-forgot-link"
+                      onClick={openForgotPasswordView}
+                    >
+                      Forgot password?
+                    </button>
+                  ) : null
+                }
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
+              />
 
               <button
                 type="submit"
@@ -382,7 +768,7 @@ export default function AuthModal({
               </div>
             ) : !isRegisterMode ? (
               <div className="demo-hint auth-modal-hint">
-                <span>Demo Member:</span> <strong>jessica</strong> (or <strong>jessica12@gmail.com</strong>) / <strong>user123</strong>
+                <span>Team Member Access:</span> Sign in using your registered email or username.
               </div>
             ) : null}
           </>

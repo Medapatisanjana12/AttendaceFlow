@@ -1668,7 +1668,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                     <input
                       type="text"
                       list="allocation-team-names"
-                      placeholder="Type or select member (e.g. Jessica Taylor)"
+                      placeholder="Type or select member (e.g. Alex Rivera)"
                       value={assignedTo}
                       onChange={(e) => setAssignedTo(e.target.value)}
                       required
@@ -2062,7 +2062,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                     required
                     value={newEmpEmail}
                     onChange={(e) => setNewEmpEmail(e.target.value)}
-                    placeholder="e.g. sanz@company.com"
+                    placeholder="e.g. alex@company.com"
                   />
                 </div>
 
@@ -2072,7 +2072,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                     type="text"
                     value={newEmpUsername}
                     onChange={(e) => setNewEmpUsername(e.target.value)}
-                    placeholder="e.g. sanzz"
+                    placeholder="e.g. alex.rivera"
                   />
                 </div>
               </div>

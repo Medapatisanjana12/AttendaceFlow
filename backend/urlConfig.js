@@ -189,6 +189,14 @@ function buildActivationUrl({ req = null, portalUrl = '', activationToken } = {}
   return `${base}/activate-account?token=${encodeURIComponent(String(activationToken).trim())}`;
 }
 
+function buildPasswordResetUrl({ req = null, portalUrl = '', resetToken } = {}) {
+  if (!resetToken) {
+    throw new Error('Reset token is required to build password reset URL.');
+  }
+  const base = resolveFrontendUrl({ req, overrideUrl: portalUrl });
+  return `${base}/reset-password?token=${encodeURIComponent(String(resetToken).trim())}`;
+}
+
 module.exports = {
   sanitizeBaseUrl,
   isLocalUrl,
@@ -196,4 +204,5 @@ module.exports = {
   extractRequestOrigin,
   resolveFrontendUrl,
   buildActivationUrl,
+  buildPasswordResetUrl,
 };

@@ -11,6 +11,7 @@ import {
   EMPLOYEE_TAB_PATHS,
   matchRoute,
   navigateTo,
+  normalizePathname,
 } from './utils/spaRouter';
 import './App.css';
 
@@ -86,8 +87,16 @@ export default function App() {
   const [adminOnly, setAdminOnly] = useState(false);
   const [initialRegisterMode, setInitialRegisterMode] = useState(false);
   const [activationToken, setActivationToken] = useState(() => {
+    const path = normalizePathname(window.location.pathname);
+    if (path === '/reset-password') return '';
     const params = new URLSearchParams(window.location.search);
     return params.get('activate') || params.get('token') || '';
+  });
+  const [resetToken, setResetToken] = useState(() => {
+    const path = normalizePathname(window.location.pathname);
+    const params = new URLSearchParams(window.location.search);
+    if (path === '/reset-password') return params.get('token') || '';
+    return params.get('resetToken') || '';
   });
 
   // Sync browser Back / Forward navigation (popstate)
@@ -95,9 +104,15 @@ export default function App() {
     const handlePopState = () => {
       const nextPath = window.location.pathname || '/';
       setCurrentPath(nextPath);
+      const normalized = normalizePathname(nextPath);
       const params = new URLSearchParams(window.location.search);
-      const act = params.get('activate') || params.get('token') || '';
-      setActivationToken(act);
+      if (normalized === '/reset-password') {
+        setActivationToken('');
+        setResetToken(params.get('token') || '');
+      } else {
+        setActivationToken(params.get('activate') || params.get('token') || '');
+        setResetToken(params.get('resetToken') || '');
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -143,7 +158,7 @@ export default function App() {
 
   // Enforce route guards, protected route redirects & login modal prompts
   useEffect(() => {
-    if (restoringSession || activationToken) return;
+    if (restoringSession || activationToken || resetToken) return;
 
     if (!currentUser) {
       if (route.kind === 'admin' || route.kind === 'employee') {
@@ -177,6 +192,22 @@ export default function App() {
   const handleCloseActivation = () => {
     setActivationToken('');
     navigateTo('/', { replace: true });
+  };
+
+  const handleCloseReset = () => {
+    setResetToken('');
+    setIsAuthModalOpen(false);
+    navigateTo('/', { replace: true });
+  };
+
+  const handleResetSuccessNavigate = (resetResult) => {
+    const targetRole = resetResult?.role === 'admin' ? 'admin' : 'user';
+    setResetToken('');
+    setAuthModalPortal(targetRole);
+    setAdminOnly(targetRole === 'admin');
+    setInitialRegisterMode(false);
+    setIsAuthModalOpen(true);
+    navigateTo(targetRole === 'admin' ? '/admin/login' : '/login', { replace: true });
   };
 
   const applyAuthenticatedUser = (user) => {
@@ -280,6 +311,24 @@ export default function App() {
     );
   }
 
+  if (resetToken) {
+    return (
+      <>
+        <LandingPage onOpenAuth={handleOpenAuth} />
+        <AuthModal
+          isOpen={true}
+          onClose={handleCloseReset}
+          initialPortal={authModalPortal}
+          adminOnly={adminOnly}
+          initialRegisterMode={false}
+          initialResetToken={resetToken}
+          onResetCompleted={handleResetSuccessNavigate}
+          onLoginSuccess={handleLoginSuccess}
+        />
+      </>
+    );
+  }
+
   if (route.kind === 'not_found') {
     const fallbackHome =
       currentUser?.role === 'admin'
@@ -332,6 +381,8 @@ export default function App() {
         initialPortal={authModalPortal}
         adminOnly={adminOnly}
         initialRegisterMode={initialRegisterMode}
+        initialResetToken={resetToken}
+        onResetCompleted={handleResetSuccessNavigate}
         onLoginSuccess={handleLoginSuccess}
       />
     </>

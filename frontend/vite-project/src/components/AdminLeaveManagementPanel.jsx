@@ -59,6 +59,7 @@ export default function AdminLeaveManagementPanel({ onLeavesChanged }) {
   // Approve / Reject / Detail Modals
   const [reviewModal, setReviewModal] = useState(null); // { mode: 'APPROVE'|'REJECT', item }
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewError, setReviewError] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const [detailModal, setDetailModal] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -187,14 +188,16 @@ export default function AdminLeaveManagementPanel({ onLeavesChanged }) {
   const handleOpenReview = (mode, item) => {
     setReviewModal({ mode, item });
     setReviewComment('');
+    setReviewError('');
   };
 
   const handleSubmitReview = async (e) => {
     e.preventDefault();
-    if (!reviewModal) return;
+    if (!reviewModal || reviewing) return;
+    setReviewError('');
     const { mode, item } = reviewModal;
     if (mode === 'REJECT' && !reviewComment.trim()) {
-      showToast('error', 'Please enter a rejection reason.');
+      setReviewError('Please enter a rejection reason.');
       return;
     }
 
@@ -206,10 +209,13 @@ export default function AdminLeaveManagementPanel({ onLeavesChanged }) {
       });
       setReviewModal(null);
       setReviewComment('');
+      setReviewError('');
       showToast('success', res.data?.message || `Request ${mode === 'APPROVE' ? 'approved' : 'rejected'} successfully.`);
       await fetchAdminLeaves();
     } catch (err) {
-      showToast('error', err.response?.data?.error || `Failed to ${mode.toLowerCase()} leave request.`);
+      const msg = err.response?.data?.error || `Failed to ${mode.toLowerCase()} leave request.`;
+      setReviewError(msg);
+      showToast('error', msg);
     } finally {
       setReviewing(false);
     }
@@ -499,6 +505,7 @@ export default function AdminLeaveManagementPanel({ onLeavesChanged }) {
             <p>
               <strong>{reviewModal.item.employeeName}</strong> ({reviewModal.item.employeeCode}) — {reviewModal.item.leaveType} ({reviewModal.item.duration}, <strong>{reviewModal.item.totalDays} day(s)</strong> from {reviewModal.item.startDate} to {reviewModal.item.endDate}).
             </p>
+            {reviewError && <div className="lv-form-alert error" style={{ marginBottom: 12 }}>{reviewError}</div>}
             <form onSubmit={handleSubmitReview}>
               <div className="lv-field">
                 <label>

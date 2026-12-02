@@ -825,8 +825,8 @@ class AttendanceService {
 
   /**
    * Combined Permanent Office QR + GPS Attendance Verification.
-   * Automatically determines CHECK_IN vs CHECK_OUT from backend workday state under per-employee mutex.
-   * Processes raw employee coordinates ONLY in memory and discards immediately.
+   * Accepts an explicit employee requestedAction ('CHECK_IN' | 'CHECK_OUT') or determines it from workday state
+   * under per-employee mutex. Processes raw employee coordinates ONLY in memory and discards immediately.
    */
   async verifyAndRecordAttendance({
     user,
@@ -834,6 +834,7 @@ class AttendanceService {
     longitude,
     accuracyMeters,
     qrToken,
+    requestedAction = '',
   }) {
     if (!user || !user.id) {
       const err = new Error('Employee authentication required.');
@@ -855,15 +856,52 @@ class AttendanceService {
       const localNow = this.getLocalPartsInTimezone(nowIso, settings.timezone || 'Asia/Kolkata');
       const todayStr = localNow ? localNow.dateStr : nowIso.split('T')[0];
 
-      // 1. Automatically determine CHECK_IN vs CHECK_OUT from backend workday record
+      // 1. Validate requested CHECK_IN vs CHECK_OUT against backend workday record
+      const rawAction = String(requestedAction || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, '_');
+      if (rawAction && rawAction !== 'CHECK_IN' && rawAction !== 'CHECK_OUT') {
+        const err = new Error('Invalid attendance action. Please select either Check In or Check Out.');
+        err.statusCode = 400;
+        throw err;
+      }
+
       const todayRecord = await getEmployeeAttendanceForDate(empId, todayStr);
       let determinedEvent = 'CHECK_IN';
-      if (todayRecord && todayRecord.checkInAt && !todayRecord.checkOutAt) {
+
+      if (rawAction === 'CHECK_IN') {
+        if (todayRecord && todayRecord.checkInAt && !todayRecord.checkOutAt) {
+          const err = new Error('You have already checked in today. Please choose Check Out instead.');
+          err.statusCode = 409;
+          throw err;
+        }
+        if (todayRecord && todayRecord.checkInAt && todayRecord.checkOutAt) {
+          const err = new Error('Attendance already completed for today (Check-In and Check-Out already recorded).');
+          err.statusCode = 409;
+          throw err;
+        }
+        determinedEvent = 'CHECK_IN';
+      } else if (rawAction === 'CHECK_OUT') {
+        if (!todayRecord || !todayRecord.checkInAt) {
+          const err = new Error('You must Check In first before recording a Check Out.');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (todayRecord.checkOutAt) {
+          const err = new Error('You have already checked out for today.');
+          err.statusCode = 409;
+          throw err;
+        }
         determinedEvent = 'CHECK_OUT';
-      } else if (todayRecord && todayRecord.checkInAt && todayRecord.checkOutAt) {
-        const err = new Error('Attendance already completed for today (Check-In and Check-Out already recorded).');
-        err.statusCode = 409;
-        throw err;
+      } else {
+        if (todayRecord && todayRecord.checkInAt && !todayRecord.checkOutAt) {
+          determinedEvent = 'CHECK_OUT';
+        } else if (todayRecord && todayRecord.checkInAt && todayRecord.checkOutAt) {
+          const err = new Error('Attendance already completed for today (Check-In and Check-Out already recorded).');
+          err.statusCode = 409;
+          throw err;
+        }
       }
 
       // 2. Retrieve Active Office Location

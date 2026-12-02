@@ -26,15 +26,29 @@ export default function EmployeeAttendanceSection({ currentUser }) {
   const [scannerError, setScannerError] = useState('');
   const html5QrRef = useRef(null);
 
-  // Submission State
+  // Submission & Explicit Check-In / Check-Out Choice State
+  const [selectedAction, setSelectedAction] = useState('CHECK_IN');
+  const selectedActionRef = useRef('CHECK_IN');
   const [submitting, setSubmitting] = useState(false);
   const [submitResult, setSubmitResult] = useState({ type: '', text: '' });
+
+  const chooseAttendanceAction = (nextAct) => {
+    const clean = nextAct === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN';
+    setSelectedAction(clean);
+    selectedActionRef.current = clean;
+  };
 
   const fetchAttendanceStatus = async () => {
     try {
       setLoading(true);
       const res = await axios.get(`${API_BASE_URL}/employee/attendance/status`);
       setStatusData(res.data);
+      const nextStatus = res.data?.status || 'Not Checked In';
+      if (nextStatus === 'Checked In') {
+        chooseAttendanceAction('CHECK_OUT');
+      } else if (nextStatus === 'Not Checked In') {
+        chooseAttendanceAction('CHECK_IN');
+      }
     } catch (err) {
       console.error('Failed to fetch attendance status:', err);
     } finally {
@@ -158,7 +172,10 @@ export default function EmployeeAttendanceSection({ currentUser }) {
   /**
    * Explicit user click starts unified Scan Office QR workflow (GPS + Camera QR Scanner)
    */
-  const handleOpenScanOfficeQr = () => {
+  const handleOpenScanOfficeQr = (explicitAction = null) => {
+    if (explicitAction === 'CHECK_IN' || explicitAction === 'CHECK_OUT') {
+      chooseAttendanceAction(explicitAction);
+    }
     setScanPanelOpen(true);
     setGpsCoords(null);
     gpsCoordsRef.current = null;
@@ -237,12 +254,14 @@ export default function EmployeeAttendanceSection({ currentUser }) {
       setSubmitting(true);
       setSubmitResult({ type: '', text: '' });
 
-      // Employee identity & Check-In vs Check-Out action are determined strictly by the backend
+      // Pass explicit user choice ('CHECK_IN' | 'CHECK_OUT') and validate server-side against workday state
+      const actionToSend = selectedActionRef.current || selectedAction || 'CHECK_IN';
       const res = await axios.post(`${API_BASE_URL}/employee/attendance/verify`, {
         latitude: coordsObj.latitude,
         longitude: coordsObj.longitude,
         accuracyMeters: coordsObj.accuracyMeters,
         qrToken: cleanToken,
+        actionType: actionToSend,
       });
 
       // Immediately clear raw coordinates from client memory after backend verification
@@ -449,9 +468,9 @@ export default function EmployeeAttendanceSection({ currentUser }) {
                       : 'Admin has not issued the Permanent Office QR code yet.'}
                   </span>
                 ) : currentStatus === 'Not Checked In' ? (
-                  <>Scan the Permanent Office QR Code at the entrance to record today's <strong>Check-In</strong> automatically.</>
+                  <>Choose <strong>Check In</strong> and scan the Permanent Office QR Code at the entrance to record today&apos;s arrival.</>
                 ) : currentStatus === 'Checked In' ? (
-                  <>You are currently <strong>Checked In</strong>. Scan the same Permanent Office QR Code when leaving to record today's <strong>Check-Out</strong>.</>
+                  <>You are currently <strong>Checked In</strong>. Choose <strong>Check Out</strong> and scan the Permanent Office QR Code when leaving.</>
                 ) : (
                   <span style={{ color: '#15803D', fontWeight: '600' }}>
                     Today's attendance is completed (Checked In and Checked Out).
@@ -459,17 +478,56 @@ export default function EmployeeAttendanceSection({ currentUser }) {
                 )}
               </p>
 
-              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              {/* Explicit Employee Choice: Check In vs Check Out */}
+              <div className="emp-att-action-selector" role="radiogroup" aria-label="Select Attendance Action">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedAction === 'CHECK_IN'}
+                  className={`emp-att-action-option ${selectedAction === 'CHECK_IN' ? 'active checkin' : ''}`}
+                  onClick={() => chooseAttendanceAction('CHECK_IN')}
+                  disabled={currentStatus !== 'Not Checked In' || submitting}
+                >
+                  <span className="emp-att-opt-title">Check In</span>
+                  <small className="emp-att-opt-sub">
+                    {todayRec?.checkInAt
+                      ? `Recorded at ${formatTimeIst(todayRec.checkInAt)}`
+                      : 'Start workday'}
+                  </small>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedAction === 'CHECK_OUT'}
+                  className={`emp-att-action-option ${selectedAction === 'CHECK_OUT' ? 'active checkout' : ''}`}
+                  onClick={() => chooseAttendanceAction('CHECK_OUT')}
+                  disabled={currentStatus !== 'Checked In' || submitting}
+                >
+                  <span className="emp-att-opt-title">Check Out</span>
+                  <small className="emp-att-opt-sub">
+                    {todayRec?.checkOutAt
+                      ? `Recorded at ${formatTimeIst(todayRec.checkOutAt)}`
+                      : currentStatus === 'Checked In'
+                        ? 'End workday'
+                        : 'Check In required first'}
+                  </small>
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '12px' }}>
                 <button
                   type="button"
                   className="btn-primary"
                   style={{ width: 'auto', padding: '11px 22px' }}
-                  onClick={handleOpenScanOfficeQr}
+                  onClick={() => handleOpenScanOfficeQr(selectedAction)}
                   disabled={!officeQr.qrConfigured || !officeQr.isActive || currentStatus === 'Checked Out' || submitting}
                 >
                   {currentStatus === 'Checked Out'
                     ? 'Attendance Completed Today'
-                    : 'Scan Office QR'}
+                    : selectedAction === 'CHECK_OUT'
+                      ? 'Scan Office QR to Check Out'
+                      : 'Scan Office QR to Check In'}
                 </button>
               </div>
               <p style={{ fontSize: '11.5px', color: '#64748B', marginTop: '12px', marginBottom: 0 }}>
@@ -486,12 +544,12 @@ export default function EmployeeAttendanceSection({ currentUser }) {
           <div className="form-title-row" style={{ marginBottom: '14px' }}>
             <div>
               <h3 style={{ margin: 0, color: '#0F172A' }}>
-                Scan Permanent Office QR Code
+                Scan Permanent Office QR Code ({selectedAction === 'CHECK_OUT' ? 'Check Out' : 'Check In'})
               </h3>
               <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748B' }}>
-                {currentStatus === 'Checked In'
-                  ? 'Step 1: Verify office GPS location • Step 2: Scan office QR code (Check-Out will be recorded automatically)'
-                  : 'Step 1: Verify office GPS location • Step 2: Scan office QR code (Check-In will be recorded automatically)'}
+                {selectedAction === 'CHECK_OUT'
+                  ? 'Selected Action: CHECK OUT — Step 1: Verify office GPS location • Step 2: Scan office QR code'
+                  : 'Selected Action: CHECK IN — Step 1: Verify office GPS location • Step 2: Scan office QR code'}
               </p>
             </div>
             <button
@@ -715,7 +773,11 @@ export default function EmployeeAttendanceSection({ currentUser }) {
               <tbody>
                 {verifications.map((v) => (
                   <tr key={v.id}>
-                    <td><span className="dept-doc-cat-badge">{v.eventType}</span></td>
+                    <td>
+                      <span className={`emp-status-badge ${v.eventType === 'CHECK_OUT' ? 'pending-activation' : 'active'}`}>
+                        {v.eventType === 'CHECK_OUT' ? 'Check Out (CHECK_OUT)' : 'Check In (CHECK_IN)'}
+                      </span>
+                    </td>
                     <td>
                       <span className={`emp-status-badge ${v.verificationStatus === 'VERIFIED' ? 'active' : 'deactivated'}`}>
                         {v.verificationStatus}

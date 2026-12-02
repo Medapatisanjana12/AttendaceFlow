@@ -526,6 +526,27 @@ function ensureLeaveAndPerformanceSheets(workbook) {
     changed = true;
   }
 
+  // Sheet 24: PasswordResetTokens
+  let resetSheet = workbook.getWorksheet('PasswordResetTokens');
+  if (!resetSheet) {
+    resetSheet = workbook.addWorksheet('PasswordResetTokens');
+    changed = true;
+  }
+  if (
+    _ensureColumnHeaders(resetSheet, [
+      { header: 'id', key: 'id', width: 28 },
+      { header: 'userId', key: 'userId', width: 22 },
+      { header: 'email', key: 'email', width: 32 },
+      { header: 'tokenHash', key: 'tokenHash', width: 66 },
+      { header: 'expiresAt', key: 'expiresAt', width: 28 },
+      { header: 'usedAt', key: 'usedAt', width: 28 },
+      { header: 'createdAt', key: 'createdAt', width: 28 },
+      { header: 'requestedIp', key: 'requestedIp', width: 24 },
+    ])
+  ) {
+    changed = true;
+  }
+
   return changed;
 }
 
@@ -604,13 +625,12 @@ async function ensureInitializedInternal() {
       { header: 'onboardingEmailStatus', key: 'onboardingEmailStatus', width: 22 },
       { header: 'onboardingEmailSentAt', key: 'onboardingEmailSentAt', width: 25 },
       { header: 'brevoMessageId', key: 'brevoMessageId', width: 40 },
+      { header: 'tokenVersion', key: 'tokenVersion', width: 16 },
     ];
 
-    // Seed default Admin account and default user
+    // Seed default Admin account
     const defaultAdminHash = await bcrypt.hash('admin123', 10);
-    const defaultUserHash = await bcrypt.hash('user123', 10);
-    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Active', 'false', '', '', 'Sent', new Date().toISOString()]);
-    userSheet.addRow(['2', 'Jessica Taylor', 'jessica12@gmail.com', defaultUserHash, 'user', 'jessica', 'Marketing', 'Marketing Strategist', '2024-03-01', '+1 555-0199', '', 'jessica12@gmail.com', 'Active', 'false', '', '', 'Sent', new Date().toISOString()]);
+    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Active', 'false', '', '', 'Sent', new Date().toISOString(), '', '1']);
 
     // Sheet 3: Attachments
     const attachmentSheet = workbook.addWorksheet('Attachments');
@@ -973,13 +993,8 @@ async function ensureInitializedInternal() {
             if (rowNumber === 1) return;
             if (!row.getCell(7).value) {
               const uRole = getCellValueString(row.getCell(5));
-              const uName = getCellValueString(row.getCell(2)).toLowerCase();
               if (uRole === 'admin') {
                 row.getCell(7).value = 'Management';
-              } else if (uName.includes('sanz')) {
-                row.getCell(7).value = 'IT';
-              } else if (uName.includes('jessica')) {
-                row.getCell(7).value = 'Marketing';
               } else {
                 row.getCell(7).value = 'IT';
               }
@@ -1012,31 +1027,21 @@ async function ensureInitializedInternal() {
         userSheet.eachRow((row, rowNumber) => {
           if (rowNumber === 1) return;
           const uRole = getCellValueString(row.getCell(5));
-          const uName = getCellValueString(row.getCell(2)).toLowerCase();
 
           if (!row.getCell(8).value) {
             if (uRole === 'admin') row.getCell(8).value = 'System Administrator';
-            else if (uName.includes('sanz')) row.getCell(8).value = 'Lead Software Engineer';
-            else if (uName.includes('jessica')) row.getCell(8).value = 'Marketing Strategist';
-            else if (uName.includes('rohan')) row.getCell(8).value = 'HR Operations Lead';
             else row.getCell(8).value = 'Team Specialist';
             needsSave = true;
           }
 
           if (!row.getCell(9).value) {
             if (uRole === 'admin') row.getCell(9).value = '2023-01-15';
-            else if (uName.includes('sanz')) row.getCell(9).value = '2024-01-10';
-            else if (uName.includes('jessica')) row.getCell(9).value = '2024-03-01';
-            else if (uName.includes('rohan')) row.getCell(9).value = '2024-02-01';
             else row.getCell(9).value = '2024-04-01';
             needsSave = true;
           }
 
           if (!row.getCell(10).value) {
             if (uRole === 'admin') row.getCell(10).value = '+1 555-0100';
-            else if (uName.includes('sanz')) row.getCell(10).value = '+91 98765 43210';
-            else if (uName.includes('jessica')) row.getCell(10).value = '+1 555-0199';
-            else if (uName.includes('rohan')) row.getCell(10).value = '+91 91234 56789';
             else row.getCell(10).value = '+91 98000 12345';
             needsSave = true;
           }
@@ -1086,6 +1091,11 @@ async function ensureInitializedInternal() {
         if (userSheet.getCell(1, 19).value !== 'brevoMessageId') {
           userSheet.getCell(1, 19).value = 'brevoMessageId';
           userSheet.getColumn(19).width = 40;
+          needsSave = true;
+        }
+        if (userSheet.getCell(1, 20).value !== 'tokenVersion') {
+          userSheet.getCell(1, 20).value = 'tokenVersion';
+          userSheet.getColumn(20).width = 16;
           needsSave = true;
         }
 
@@ -1550,6 +1560,7 @@ function _mapUserRow(row) {
     onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
     onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
     brevoMessageId: getCellValueString(row.getCell(19)) || '',
+    tokenVersion: parseInt(getCellValueString(row.getCell(20)) || '1', 10) || 1,
   };
 }
 
@@ -1710,6 +1721,227 @@ async function consumeActivationTokenAndActivate({ rawToken, passwordHash }) {
   });
 }
 
+async function findUserByExactIdentifier(identifier) {
+  if (!identifier || typeof identifier !== 'string') return null;
+  const target = identifier.trim().toLowerCase();
+  if (!target) return null;
+
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const scan = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      const sheet = workbook.getWorksheet('Users');
+      if (!sheet) return null;
+      let found = null;
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || found) return;
+        const email = getCellValueString(row.getCell(3)).trim().toLowerCase();
+        const username = getCellValueString(row.getCell(6)).trim().toLowerCase();
+        const personalEmail = getCellValueString(row.getCell(12)).trim().toLowerCase();
+        if (email === target || (username && username === target) || (personalEmail && personalEmail === target)) {
+          found = _mapUserRow(row);
+        }
+      });
+      return found;
+    };
+
+    let user = await scan();
+    if (!user && (await _refreshFromCloudOnRead({ forceCheck: true }))) {
+      user = await scan();
+    }
+    return user;
+  });
+}
+
+function _scanPasswordResetRow(sheet, tokenHashLower) {
+  if (!sheet || !tokenHashLower) return null;
+  let matchedRow = null;
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber === 1 || matchedRow) return;
+    const stored = getCellValueString(row.getCell(4)).trim().toLowerCase();
+    if (stored && stored === tokenHashLower) {
+      matchedRow = row;
+    }
+  });
+  return matchedRow;
+}
+
+function _mapPasswordResetRow(row) {
+  return {
+    id: getCellValueString(row.getCell(1)),
+    userId: getCellValueString(row.getCell(2)),
+    email: getCellValueString(row.getCell(3)),
+    tokenHash: getCellValueString(row.getCell(4)),
+    expiresAt: getCellValueString(row.getCell(5)),
+    usedAt: getCellValueString(row.getCell(6)),
+    createdAt: getCellValueString(row.getCell(7)),
+    requestedIp: getCellValueString(row.getCell(8)),
+  };
+}
+
+async function createPasswordResetTokenAtomic({ userId, email, tokenHash, expiresAt, requestedIp = '127.0.0.1' }) {
+  if (!userId || !tokenHash || !expiresAt) {
+    throw new Error('userId, tokenHash, and expiresAt are required.');
+  }
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    ensureLeaveAndPerformanceSheets(workbook);
+    const resetSheet = workbook.getWorksheet('PasswordResetTokens');
+    const cleanUserId = String(userId).trim();
+    const nowIso = new Date().toISOString();
+
+    // Invalidate any prior unused reset tokens for the same account
+    resetSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      if (getCellValueString(row.getCell(2)) === cleanUserId && !getCellValueString(row.getCell(6))) {
+        row.getCell(6).value = `Superseded (${nowIso})`;
+      }
+    });
+
+    const id = `PWR-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    resetSheet.addRow([
+      id,
+      cleanUserId,
+      String(email || '').trim().toLowerCase(),
+      String(tokenHash).trim().toLowerCase(),
+      expiresAt,
+      '',
+      nowIso,
+      String(requestedIp || '127.0.0.1'),
+    ]);
+
+    await safeWriteFile(workbook);
+    return { id, userId: cleanUserId, expiresAt, createdAt: nowIso };
+  });
+}
+
+async function verifyPasswordResetToken(rawToken) {
+  const cleanToken = String(rawToken || '').trim();
+  if (!cleanToken) return { status: 'not_found', user: null, tokenRecord: null };
+  const tokenHashLower = crypto.createHash('sha256').update(cleanToken).digest('hex').toLowerCase();
+
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const lookup = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      const resetSheet = workbook.getWorksheet('PasswordResetTokens');
+      const userSheet = workbook.getWorksheet('Users');
+      const matchedRow = _scanPasswordResetRow(resetSheet, tokenHashLower);
+      if (!matchedRow || !userSheet) return null;
+      const tokenRecord = _mapPasswordResetRow(matchedRow);
+      let foundUser = null;
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || foundUser) return;
+        if (getCellValueString(row.getCell(1)) === tokenRecord.userId) {
+          foundUser = _mapUserRow(row);
+        }
+      });
+      return { tokenRecord, user: foundUser };
+    };
+
+    let hit = await lookup();
+    if (!hit && (await _refreshFromCloudOnRead({ forceCheck: true }))) {
+      hit = await lookup();
+    }
+
+    if (!hit || !hit.user) {
+      return { status: 'not_found', user: null, tokenRecord: null };
+    }
+    if (hit.user.accountStatus === 'Deactivated') {
+      return { status: 'deactivated', user: hit.user, tokenRecord: hit.tokenRecord };
+    }
+    if (hit.tokenRecord.usedAt) {
+      return { status: 'used', user: hit.user, tokenRecord: hit.tokenRecord };
+    }
+    const expMs = Date.parse(hit.tokenRecord.expiresAt);
+    if (!Number.isFinite(expMs) || Date.now() > expMs) {
+      return { status: 'expired', user: hit.user, tokenRecord: hit.tokenRecord };
+    }
+
+    return { status: 'valid', user: hit.user, tokenRecord: hit.tokenRecord };
+  });
+}
+
+async function consumePasswordResetTokenAndUpdatePassword({ rawToken, passwordHash }) {
+  const cleanToken = String(rawToken || '').trim();
+  if (!cleanToken || !passwordHash) {
+    return { status: 'not_found', user: null };
+  }
+  const tokenHashLower = crypto.createHash('sha256').update(cleanToken).digest('hex').toLowerCase();
+
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    let workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    let resetSheet = workbook.getWorksheet('PasswordResetTokens');
+    let matchedResetRow = _scanPasswordResetRow(resetSheet, tokenHashLower);
+
+    if (!matchedResetRow && (await _refreshFromCloudOnRead({ forceCheck: true }))) {
+      workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      resetSheet = workbook.getWorksheet('PasswordResetTokens');
+      matchedResetRow = _scanPasswordResetRow(resetSheet, tokenHashLower);
+    }
+
+    if (!matchedResetRow) {
+      return { status: 'not_found', user: null };
+    }
+
+    const tokenRecord = _mapPasswordResetRow(matchedResetRow);
+    const userSheet = workbook.getWorksheet('Users');
+    let matchedUserRow = null;
+    if (userSheet) {
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || matchedUserRow) return;
+        if (getCellValueString(row.getCell(1)) === tokenRecord.userId) {
+          matchedUserRow = row;
+        }
+      });
+    }
+
+    if (!matchedUserRow) {
+      return { status: 'not_found', user: null };
+    }
+
+    const user = _mapUserRow(matchedUserRow);
+    if (user.accountStatus === 'Deactivated') {
+      return { status: 'deactivated', user };
+    }
+    if (tokenRecord.usedAt) {
+      return { status: 'used', user };
+    }
+    const expMs = Date.parse(tokenRecord.expiresAt);
+    if (!Number.isFinite(expMs) || Date.now() > expMs) {
+      return { status: 'expired', user };
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevTv = parseInt(getCellValueString(matchedUserRow.getCell(20)) || '1', 10) || 1;
+    matchedUserRow.getCell(4).value = passwordHash;
+    matchedUserRow.getCell(14).value = 'false';
+    matchedUserRow.getCell(20).value = String(prevTv + 1);
+    matchedResetRow.getCell(6).value = nowIso;
+
+    const updatedUser = _mapUserRow(matchedUserRow);
+    await syncUserProgressSheet(workbook);
+    await safeWriteFile(workbook);
+
+    return { status: 'reset', user: updatedUser };
+  });
+}
+
+async function getUserTokenVersion(userId) {
+  if (!userId) return null;
+  const user = await findUserById(userId);
+  if (!user) return null;
+  if (user.accountStatus === 'Deactivated') return -1;
+  return Number(user.tokenVersion) || 1;
+}
+
 async function updateUser(userId, updates = {}) {
   if (!userId) throw new Error('User ID is required for update');
   return withExcelLock(async () => {
@@ -1804,6 +2036,51 @@ async function deleteUserAndRelatedRecords(userId) {
       }
     });
 
+    if (!deletedUser && cleanId.toLowerCase().startsWith('unreg-')) {
+      const unregTarget = cleanId.slice(6).trim().toLowerCase();
+      const taskSheet = workbook.getWorksheet('Tasks');
+      const attSheet = workbook.getWorksheet('Attachments');
+      const deletedTaskIds = new Set();
+
+      if (taskSheet && unregTarget) {
+        const taskRowsToDelete = [];
+        taskSheet.eachRow((row, rowNumber) => {
+          if (rowNumber === 1) return;
+          const assignedTo = getCellValueString(row.getCell(2)).toLowerCase();
+          const assignedEmail = getCellValueString(row.getCell(9)).toLowerCase();
+          if (assignedTo === unregTarget || assignedEmail === unregTarget) {
+            const tId = getCellValueString(row.getCell(1));
+            if (tId) deletedTaskIds.add(tId);
+            taskRowsToDelete.push(rowNumber);
+          }
+        });
+        for (let i = taskRowsToDelete.length - 1; i >= 0; i--) {
+          taskSheet.spliceRows(taskRowsToDelete[i], 1);
+        }
+      }
+
+      if (attSheet && deletedTaskIds.size > 0) {
+        const attRowsToDelete = [];
+        attSheet.eachRow((row, rowNumber) => {
+          if (rowNumber === 1) return;
+          if (deletedTaskIds.has(getCellValueString(row.getCell(2)))) {
+            attRowsToDelete.push(rowNumber);
+          }
+        });
+        for (let i = attRowsToDelete.length - 1; i >= 0; i--) {
+          attSheet.spliceRows(attRowsToDelete[i], 1);
+        }
+      }
+
+      if (deletedTaskIds.size === 0) return null;
+      await syncUserProgressSheet(workbook);
+      await safeWriteFile(workbook);
+      return {
+        deletedUser: { id: cleanId, name: unregTarget, email: '', role: 'user', username: unregTarget, department: 'IT' },
+        deletedDocuments: [],
+      };
+    }
+
     if (!deletedUser) {
       return null;
     }
@@ -1812,6 +2089,44 @@ async function deleteUserAndRelatedRecords(userId) {
     }
 
     userSheet.spliceRows(userRowIdx, 1);
+
+    // Clean orphaned tasks assigned to the deleted user so they do not reappear as unreg-*
+    const taskSheet = workbook.getWorksheet('Tasks');
+    const attSheet = workbook.getWorksheet('Attachments');
+    const deletedTaskIds = new Set();
+    const matchTargets = new Set(
+      [deletedUser.name, deletedUser.email, deletedUser.username]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (taskSheet && matchTargets.size > 0) {
+      const taskRowsToDelete = [];
+      taskSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        const assignedTo = getCellValueString(row.getCell(2)).toLowerCase();
+        const assignedEmail = getCellValueString(row.getCell(9)).toLowerCase();
+        if (matchTargets.has(assignedTo) || (assignedEmail && matchTargets.has(assignedEmail))) {
+          const tId = getCellValueString(row.getCell(1));
+          if (tId) deletedTaskIds.add(tId);
+          taskRowsToDelete.push(rowNumber);
+        }
+      });
+      for (let i = taskRowsToDelete.length - 1; i >= 0; i--) {
+        taskSheet.spliceRows(taskRowsToDelete[i], 1);
+      }
+    }
+    if (attSheet && deletedTaskIds.size > 0) {
+      const attRowsToDelete = [];
+      attSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) return;
+        if (deletedTaskIds.has(getCellValueString(row.getCell(2)))) {
+          attRowsToDelete.push(rowNumber);
+        }
+      });
+      for (let i = attRowsToDelete.length - 1; i >= 0; i--) {
+        attSheet.spliceRows(attRowsToDelete[i], 1);
+      }
+    }
 
     const deletedDocuments = [];
     const empDocsSheet = workbook.getWorksheet('EmployeeDocuments');
@@ -1858,6 +2173,7 @@ async function deleteUserAndRelatedRecords(userId) {
     deleteMatchingRows('LeaveRequests', 2);
     deleteMatchingRows('LeaveAuditLogs', 3);
     deleteMatchingRows('Notifications', 3);
+    deleteMatchingRows('PasswordResetTokens', 2);
 
     await syncUserProgressSheet(workbook);
     await safeWriteFile(workbook);
@@ -5894,6 +6210,11 @@ async function submitLeaveRequestAtomic({ employeeId, leaveType, duration, start
       err.statusCode = 404;
       throw err;
     }
+    if (empUser.accountStatus === 'Deactivated') {
+      const err = new Error('Deactivated accounts cannot submit leave requests.');
+      err.statusCode = 403;
+      throw err;
+    }
 
     const cleanLeaveType = VALID_LEAVE_TYPES.find((t) => t.toLowerCase() === String(leaveType || '').trim().toLowerCase());
     if (!cleanLeaveType) {
@@ -6385,6 +6706,11 @@ module.exports = {
   findUserById,
   findUserByActivationToken,
   consumeActivationTokenAndActivate,
+  findUserByExactIdentifier,
+  createPasswordResetTokenAtomic,
+  verifyPasswordResetToken,
+  consumePasswordResetTokenAndUpdatePassword,
+  getUserTokenVersion,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,

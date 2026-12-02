@@ -1187,6 +1187,109 @@ body {
   text-align: center;
 }
 
+.auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-forgot-link,
+.auth-back-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #F87524;
+  cursor: pointer;
+  text-decoration: none;
+  font-family: inherit;
+}
+
+.auth-forgot-link:hover,
+.auth-back-link:hover {
+  color: #D95B12;
+  text-decoration: underline;
+}
+
+.auth-modal-back-row {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.auth-reset-account-pill {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: #334155;
+  margin-bottom: 14px;
+}
+
+.password-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.password-input-with-toggle {
+  width: 100%;
+  padding-right: 48px !important;
+  box-sizing: border-box;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748B;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: 6px;
+  line-height: 1;
+}
+
+.password-toggle-btn:hover:not(:disabled) {
+  color: #242052;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.password-toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.password-strength-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11.5px;
+  color: #64748B;
+  margin-top: -4px;
+}
+
+.password-strength-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.password-strength-rule.met {
+  color: #15803D;
+}
+
 /* =====================================================
    RESPONSIVE DESIGN FOR SAAS LANDING PAGE & MODAL
 ===================================================== */
@@ -11238,6 +11341,60 @@ tbody tr.admin-task-row .note-bubble {
   border: 1px solid #E2E8F0;
   border-radius: 10px;
   padding: 14px 16px;
+}
+
+.emp-att-action-selector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.emp-att-action-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #0F172A;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.16s ease;
+}
+
+.emp-att-action-option:hover:not(:disabled) {
+  border-color: #242052;
+  background: #FFFFFF;
+}
+
+.emp-att-action-option.active.checkin {
+  border-color: #16A34A;
+  background: #F0FDF4;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
+}
+
+.emp-att-action-option.active.checkout {
+  border-color: #F87524;
+  background: #FFF7ED;
+  box-shadow: 0 0 0 3px rgba(248, 117, 36, 0.14);
+}
+
+.emp-att-action-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.emp-att-opt-title {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.emp-att-opt-sub {
+  font-size: 11.5px;
+  color: #64748B;
 }
 
 @media (max-width: 768px) {

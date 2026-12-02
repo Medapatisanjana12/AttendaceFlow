@@ -69,6 +69,9 @@ export function matchRoute(rawPath = window.location.pathname) {
   if (path === '/' || path === '/activate' || path === '/activate-account') {
     return { kind: 'public', page: 'landing', path };
   }
+  if (path === '/reset-password') {
+    return { kind: 'public', page: 'reset-password', path };
+  }
   if (path === '/login') {
     return { kind: 'login', portal: 'user', adminOnly: false, path };
   }

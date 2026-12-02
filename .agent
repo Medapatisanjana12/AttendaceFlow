@@ -1,0 +1,32 @@
+# .agent — AIMV Tech Employee Management & Attendance Portal
+
+## Project Overview
+Full-stack Employee Management, Attendance, Leave, Document, and Monthly Performance Portal built with:
+- **Frontend**: React 19 + Vite 8 (`frontend/vite-project/`)
+- **Backend**: Express 5 (`backend/server.js`)
+- **Primary Persistence**: ExcelJS workbook (`backend/tasks.xlsx`) synchronized with Supabase Storage (`backend/excelservice.js`) and Supabase Postgres migrations (`supabase_*.sql`)
+- **Email Delivery**: Gmail SMTP via Nodemailer with Resend HTTPS fallback (`backend/emailService.js`)
+- **Deployment Target**: Vercel multi-service configuration (`vercel.json`: `backend` Express service + `vite-project` Vite SPA service)
+
+## Key Directories & Files
+- `backend/server.js` — Express API server, JWT auth (`authenticateToken`, `requireAdmin`), CORS validation, Socket.IO rooms, health check (`/api/health`)
+- `backend/excelservice.js` — Transactional workbook access wrapped in `withExcelLock`, schema migration, Supabase Storage sync
+- `backend/performanceService.js` — Employee monthly & historical performance calculation (`Asia/Kolkata`)
+- `backend/attendanceService.js` — Office geofencing, QR verification, attendance policy & records
+- `backend/emailService.js` & `backend/urlConfig.js` — Account activation emails, password reset emails, and production-safe portal URL resolution
+- `frontend/vite-project/src/config.js` — Runtime `BACKEND_URL` / `API_BASE_URL` resolution
+- `frontend/vite-project/src/utils/spaRouter.js` — Native History API SPA routing (`/admin/*`, `/employee/*`, `/activate-account`, `/reset-password`, `/login`)
+- `vercel.json` & `.vercelignore` — Multi-service routing (`/api/(.*)`, `/uploads/(.*)`, `/oauth2callback` -> `backend`; `/(.*)` -> `vite-project`)
+
+## Local Development Commands
+- **Start Backend**: `node backend/server.js` (`http://localhost:5000`)
+- **Start Frontend**: `npm --prefix frontend/vite-project run dev` (`http://localhost:5173`)
+- **Build Frontend**: `npm --prefix frontend/vite-project run build` (`frontend/vite-project/dist`)
+- **Syntax Check Backend**: `node -c backend/server.js` and `node -c backend/excelservice.js`
+
+## Engineering & Security Guidelines
+1. **Concurrency & Cloud Sync**: Perform all `tasks.xlsx` reads/mutations inside `withExcelLock` in `backend/excelservice.js`; never bypass `safeWriteFile` or break Supabase Storage sync (`_system_state/tasks.xlsx`).
+2. **Authentication & RBAC**: Protect employee endpoints with `authenticateToken` (derive identity from `req.user.id`) and admin endpoints with `requireAdmin`. Keep single-use token hashing (SHA-256) for account activation and password resets.
+3. **Secrets & Environment Safety**: Never hardcode or log secrets, app passwords, JWT secrets, or service-role keys. Keep `.env`, `backend/.env`, `frontend/vite-project/.env`, `.credentials.json`, and `.oauth_state_store.json` untracked via `.gitignore` and `.vercelignore`.
+4. **Preserve Existing Functionality**: Do not alter existing authentication flows, employee data records, email templates, or frontend layouts unnecessarily when adding features.
+5. **Verification**: After backend changes, run `node -c` syntax checks and API tests; after frontend changes, run `npm --prefix frontend/vite-project run build`.

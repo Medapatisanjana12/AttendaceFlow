@@ -631,10 +631,12 @@ export default function EmployeeProfileModal({
                   <span className="emp-info-card-label">Father's Contact Number</span>
                   <div className="emp-info-card-value font-mono">{internDetails.fatherContact || '— Not provided —'}</div>
                 </div>
-                <div className="emp-info-card">
-                  <span className="emp-info-card-label">Father's Email Address</span>
-                  <div className="emp-info-card-value">{internDetails.fatherEmail || '— Not provided —'}</div>
-                </div>
+                {internDetails.fatherEmail && (
+                  <div className="emp-info-card">
+                    <span className="emp-info-card-label">Father's Email Address</span>
+                    <div className="emp-info-card-value">{internDetails.fatherEmail}</div>
+                  </div>
+                )}
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Mother's Name</span>
                   <div className="emp-info-card-value">{internDetails.motherName || '— Not provided —'}</div>
@@ -643,10 +645,12 @@ export default function EmployeeProfileModal({
                   <span className="emp-info-card-label">Mother's Contact Number</span>
                   <div className="emp-info-card-value font-mono">{internDetails.motherContact || '— Not provided —'}</div>
                 </div>
-                <div className="emp-info-card">
-                  <span className="emp-info-card-label">Mother's Email Address</span>
-                  <div className="emp-info-card-value">{internDetails.motherEmail || '— Not provided —'}</div>
-                </div>
+                {internDetails.motherEmail && (
+                  <div className="emp-info-card">
+                    <span className="emp-info-card-label">Mother's Email Address</span>
+                    <div className="emp-info-card-value">{internDetails.motherEmail}</div>
+                  </div>
+                )}
               </div>
             </div>
           )}

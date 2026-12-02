@@ -223,8 +223,8 @@ export default function LandingPage({ onOpenAuth }) {
                       <span className="mockup-brief-badge">Document Attached ↗</span>
                     </div>
                     <div className="mockup-cell-user">
-                      <div className="mockup-avatar avatar-it">S</div>
-                      <span>sanzz</span>
+                      <div className="mockup-avatar avatar-it">A</div>
+                      <span>Arjun Nair</span>
                     </div>
                     <div>
                       <span className="mockup-dept-badge it">IT</span>
@@ -244,8 +244,8 @@ export default function LandingPage({ onOpenAuth }) {
                       <span className="mockup-brief-badge">Media Deck ↗</span>
                     </div>
                     <div className="mockup-cell-user">
-                      <div className="mockup-avatar avatar-mkt">J</div>
-                      <span>jessica</span>
+                      <div className="mockup-avatar avatar-mkt">P</div>
+                      <span>Priya Verma</span>
                     </div>
                     <div>
                       <span className="mockup-dept-badge mkt">Marketing</span>

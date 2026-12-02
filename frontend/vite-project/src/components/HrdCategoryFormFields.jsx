@@ -2,7 +2,7 @@ import React from 'react';
 
 export function createEmptyInternDetails(defaultDept = 'IT') {
   return {
-    fatherName: '', fatherContact: '', fatherEmail: '', motherName: '', motherContact: '', motherEmail: '',
+    fatherName: '', fatherContact: '', motherName: '', motherContact: '',
     collegeName: '', universityName: '', collegeId: '', panNumber: '', aadhaarNumber: '',
     course: '', specialization: '', academicYear: '', graduationYear: '', collegeAddress: '', collegeContact: '',
     internshipStartDate: '', internshipEndDate: '', stipend: '', assignedDepartment: defaultDept,
@@ -89,7 +89,6 @@ export default function HrdCategoryFormFields({
     </div>
     {isIntern && <div className="hrd-subform-box"><h5>Additional Internship Information</h5>
       <div className="form-row">{field("Father's Name", internDetails.fatherName, (v) => setIntern('fatherName', v))}{field("Mother's Name", internDetails.motherName, (v) => setIntern('motherName', v))}</div>
-      <div className="form-row">{field("Father's Email", internDetails.fatherEmail, (v) => setIntern('fatherEmail', v), 'email')}{field("Mother's Email", internDetails.motherEmail, (v) => setIntern('motherEmail', v), 'email')}</div>
       <div className="form-row">{field('Degree / Course', internDetails.course, (v) => setIntern('course', v))}{field('Specialization', internDetails.specialization, (v) => setIntern('specialization', v))}</div>
       <div className="form-row">{field('Academic Year', internDetails.academicYear, (v) => setIntern('academicYear', v))}{field('Graduation Year', internDetails.graduationYear, (v) => setIntern('graduationYear', v))}</div>
       <div className="form-row">{field('College Address', internDetails.collegeAddress, (v) => setIntern('collegeAddress', v))}{field('College Contact', internDetails.collegeContact, (v) => setIntern('collegeContact', v), 'tel')}</div>

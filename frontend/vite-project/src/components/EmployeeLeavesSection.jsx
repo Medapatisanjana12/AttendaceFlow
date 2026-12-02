@@ -45,6 +45,7 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
   // Cancel & Detail Modals
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const [detailData, setDetailData] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
@@ -134,6 +135,7 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
 
   const handleSubmitLeave = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setFormError('');
 
     if (!startDate || !endDate) {
@@ -189,15 +191,19 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
   };
 
   const handleConfirmCancel = async () => {
-    if (!cancelTarget) return;
+    if (!cancelTarget || cancelling) return;
+    setCancelError('');
     try {
       setCancelling(true);
       const res = await axios.post(`${API_BASE_URL}/leaves/${cancelTarget.id}/cancel`, {});
       setCancelTarget(null);
+      setCancelError('');
       showToast('success', res.data?.message || 'Leave request cancelled and balance released.');
       await fetchMyLeaves();
     } catch (err) {
-      showToast('error', err.response?.data?.error || 'Failed to cancel leave request.');
+      const msg = err.response?.data?.error || 'Failed to cancel leave request.';
+      setCancelError(msg);
+      showToast('error', msg);
     } finally {
       setCancelling(false);
     }
@@ -468,7 +474,7 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
                           Details
                         </button>
                         {r.status === 'Pending' && (
-                          <button type="button" className="btn-lv-sm danger" onClick={() => setCancelTarget(r)}>
+                          <button type="button" className="btn-lv-sm danger" onClick={() => { setCancelError(''); setCancelTarget(r); }}>
                             Cancel
                           </button>
                         )}
@@ -490,6 +496,7 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
             <p>
               Are you sure you want to cancel leave request <strong>{cancelTarget.id}</strong> ({cancelTarget.leaveType}, {cancelTarget.startDate} to {cancelTarget.endDate}, {cancelTarget.totalDays} day(s))? Reserved balance will be immediately released.
             </p>
+            {cancelError && <div className="lv-form-alert error" style={{ marginBottom: 12 }}>{cancelError}</div>}
             <div className="lv-modal-actions">
               <button type="button" className="btn-cancel" disabled={cancelling} onClick={() => setCancelTarget(null)}>
                 Keep Request

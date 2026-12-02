@@ -54,6 +54,11 @@ const {
   findUserById,
   findUserByActivationToken,
   consumeActivationTokenAndActivate,
+  findUserByExactIdentifier,
+  createPasswordResetTokenAtomic,
+  verifyPasswordResetToken,
+  consumePasswordResetTokenAndUpdatePassword,
+  getUserTokenVersion,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,
@@ -439,6 +444,25 @@ const uploadAttachment = multer({
 
 // --- JWT AUTHENTICATION & ROLE-BASED ACCESS CONTROL ---
 const JWT_SECRET = process.env.JWT_SECRET || process.env.SESSION_SECRET || 'aimv_enterprise_jwt_secret_2026';
+const IS_SERVERLESS_CACHE = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const tokenVersionCache = new Map();
+
+function clearCachedTokenVersion(userId) {
+  if (userId) tokenVersionCache.delete(String(userId));
+}
+
+async function resolveCurrentTokenVersion(userId) {
+  const key = String(userId || '').trim();
+  if (!key) return null;
+  const cached = tokenVersionCache.get(key);
+  const ttlMs = IS_SERVERLESS_CACHE ? 1000 : 5000;
+  if (cached && Date.now() - cached.fetchedAt < ttlMs) {
+    return cached.version;
+  }
+  const version = await getUserTokenVersion(key);
+  tokenVersionCache.set(key, { version, fetchedAt: Date.now() });
+  return version;
+}
 
 function signAuthToken(user) {
   return jwt.sign(
@@ -450,6 +474,7 @@ function signAuthToken(user) {
       username: user.username,
       role: user.role || 'user',
       department: user.department || 'IT',
+      tv: Number(user.tokenVersion) || 1,
     },
     JWT_SECRET,
     { expiresIn: '24h' }
@@ -464,13 +489,26 @@ function extractBearerToken(req) {
   return req.query?.authToken || null;
 }
 
-function authenticateToken(req, res, next) {
+async function authenticateToken(req, res, next) {
   const token = extractBearerToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Authentication required. Please log in to continue.' });
   }
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
+    const currentTv = await resolveCurrentTokenVersion(decoded.id);
+    if (currentTv === null) {
+      return res.status(401).json({ error: 'Account no longer exists. Please log in again.' });
+    }
+    if (currentTv < 0) {
+      return res.status(403).json({ error: 'Your account has been deactivated.' });
+    }
+    const tokenTv = Number(decoded.tv) || 1;
+    if (tokenTv < currentTv) {
+      return res.status(401).json({
+        error: 'Your session has expired because your password was reset. Please sign in again.',
+      });
+    }
     req.user = decoded;
     next();
   } catch (err) {
@@ -478,7 +516,7 @@ function authenticateToken(req, res, next) {
   }
 }
 
-function requireAdmin(req, res, next) {
+async function requireAdmin(req, res, next) {
   const token = extractBearerToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Authentication required. Admin access token is missing.' });
@@ -488,6 +526,19 @@ function requireAdmin(req, res, next) {
     if (decoded.role !== 'admin') {
       return res.status(403).json({
         error: 'Access denied: Administrative privileges are required for this resource. Department users cannot access confidential HRD or company department controls.',
+      });
+    }
+    const currentTv = await resolveCurrentTokenVersion(decoded.id);
+    if (currentTv === null) {
+      return res.status(401).json({ error: 'Account no longer exists. Please log in again.' });
+    }
+    if (currentTv < 0) {
+      return res.status(403).json({ error: 'Your account has been deactivated.' });
+    }
+    const tokenTv = Number(decoded.tv) || 1;
+    if (tokenTv < currentTv) {
+      return res.status(401).json({
+        error: 'Your session has expired because your password was reset. Please sign in again.',
       });
     }
     req.user = decoded;
@@ -1019,6 +1070,292 @@ app.post('/api/auth/first-login-change-password', async (req, res) => {
   }
 });
 
+const recentPasswordResetRequests = new Map();
+const inFlightPasswordResets = new Set();
+const authRateLimitBuckets = new Map();
+
+function checkAuthRateLimit(bucketName, key, maxRequests, windowMs) {
+  const now = Date.now();
+  const compositeKey = `${bucketName}:${String(key || 'unknown')}`;
+  const timestamps = (authRateLimitBuckets.get(compositeKey) || []).filter((ts) => now - ts < windowMs);
+  if (timestamps.length >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - timestamps[0])) / 1000));
+    authRateLimitBuckets.set(compositeKey, timestamps);
+    return { allowed: false, retryAfterSec };
+  }
+  timestamps.push(now);
+  authRateLimitBuckets.set(compositeKey, timestamps);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function validateResetPasswordStrength(password) {
+  const pwd = String(password || '');
+  if (pwd.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+  if (!/[A-Za-z]/.test(pwd)) {
+    return 'Password must include at least one letter.';
+  }
+  if (!/\d/.test(pwd)) {
+    return 'Password must include at least one number.';
+  }
+  return '';
+}
+
+function isValidEmailFormat(email) {
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(String(email || '').trim());
+}
+
+function getClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.ip || '127.0.0.1';
+}
+
+// POST /api/auth/forgot-password (Self-service password reset request via Gmail SMTP / Resend)
+app.post('/api/auth/forgot-password', async (req, res) => {
+  try {
+    const reqIp = getClientIp(req);
+    const ipLimit = checkAuthRateLimit('forgot_ip', reqIp, 15, 15 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      res.set('Retry-After', String(ipLimit.retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many password reset requests from your network. Please wait a few minutes before trying again.',
+      });
+    }
+
+    const rawIdentifier = req.body?.email ?? req.body?.identifier ?? req.body?.username;
+    const cleanEmail = String(rawIdentifier || '').trim().toLowerCase();
+    if (!cleanEmail || !isValidEmailFormat(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid registered email address.' });
+    }
+
+    const emailLimit = checkAuthRateLimit('forgot_email', cleanEmail, 5, 15 * 60 * 1000);
+    if (!emailLimit.allowed) {
+      res.set('Retry-After', String(emailLimit.retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many reset attempts for this email address. Please check your inbox or wait a few minutes.',
+      });
+    }
+
+    const emailConfigured = emailService.isConfigured() || Boolean(emailService.getClient());
+    if (!emailConfigured) {
+      return res.status(503).json({
+        error: 'Password reset email service is currently unavailable. Please contact your system administrator.',
+      });
+    }
+
+    const genericSuccessMessage =
+      'If that email address is registered with an active account, password reset instructions have been sent.';
+
+    const user = await findUserByExactIdentifier(cleanEmail);
+    if (!user || user.accountStatus === 'Deactivated' || user.accountStatus === 'Pending Activation') {
+      return res.json({ success: true, message: genericSuccessMessage });
+    }
+
+    const cooldownKey = String(user.id);
+    const lastSentAt = recentPasswordResetRequests.get(cooldownKey) || 0;
+    if (Date.now() - lastSentAt < 30000) {
+      return res.json({ success: true, message: genericSuccessMessage });
+    }
+
+    const recipientEmail = (user.personalEmail || user.email || '').trim().toLowerCase();
+    if (!recipientEmail || !isValidEmailFormat(recipientEmail)) {
+      console.warn(`[PasswordReset] Skipped user ${user.id}: no valid email address on record.`);
+      return res.json({ success: true, message: genericSuccessMessage });
+    }
+
+    const rawResetToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawResetToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const fp = getTokenFingerprint(rawResetToken);
+
+    await createPasswordResetTokenAtomic({
+      userId: user.id,
+      email: recipientEmail,
+      tokenHash,
+      expiresAt,
+      requestedIp: reqIp,
+    });
+
+    const emailLog = await addEmailLog({
+      employeeId: user.id,
+      recipientEmail,
+      subject: 'Password Reset Request – AIMV Tech Portal',
+      provider: emailService.getProvider(),
+      status: 'Pending',
+    });
+
+    const sendResult = await emailService.sendPasswordResetEmail({
+      userName: user.name,
+      recipientEmail,
+      officialEmail: user.email,
+      resetToken: rawResetToken,
+      req,
+    });
+
+    if (emailLog?.logId) {
+      await updateEmailLogStatus(emailLog.logId, {
+        status: sendResult.success ? 'Accepted' : 'Failed',
+        providerMessageId: sendResult.messageId || '',
+        failureReason: sendResult.success ? '' : (sendResult.error || 'Delivery failed'),
+      });
+    }
+
+    if (!sendResult.success) {
+      console.error(`[PasswordReset] Email delivery failed for user ${user.id} (fp=${fp}): ${sendResult.error}`);
+      // Return generic non-enumerating response to prevent distinguishing registered emails
+      return res.json({ success: true, message: genericSuccessMessage });
+    }
+
+    recentPasswordResetRequests.set(cooldownKey, Date.now());
+    console.log(`[PasswordReset] Reset email dispatched to user ${user.id} (fp=${fp}, expiresAt=${expiresAt})`);
+
+    await addDocumentAuditLog({
+      employeeId: user.id,
+      action: 'PASSWORD_RESET_REQUESTED',
+      performedBy: user.name,
+      performedRole: user.role || 'user',
+      details: `Self-service password reset email requested (token fp=${fp}).`,
+      ipAddress: reqIp,
+    });
+
+    res.json({ success: true, message: genericSuccessMessage });
+  } catch (err) {
+    console.error('[PasswordReset] Error requesting reset:', err.message);
+    res.status(500).json({ error: 'Unable to process password reset request right now.' });
+  }
+});
+
+async function handleVerifyResetToken(req, res) {
+  try {
+    const reqIp = getClientIp(req);
+    const verifyLimit = checkAuthRateLimit('verify_reset_ip', reqIp, 30, 15 * 60 * 1000);
+    if (!verifyLimit.allowed) {
+      res.set('Retry-After', String(verifyLimit.retryAfterSec));
+      return res.status(429).json({
+        valid: false,
+        error: 'Too many verification attempts. Please wait a few minutes and try again.',
+      });
+    }
+
+    const rawParam = req.body?.token ?? req.query?.token;
+    const rawToken = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+    const cleanToken = String(rawToken || '').trim();
+    if (!cleanToken) {
+      return res.status(400).json({ valid: false, error: 'Password reset token is required.' });
+    }
+
+    const result = await verifyPasswordResetToken(cleanToken);
+    if (result.status === 'not_found') {
+      return res.status(404).json({ valid: false, error: 'Invalid or unrecognized password reset link.' });
+    }
+    if (result.status === 'used') {
+      return res.status(400).json({ valid: false, error: 'This password reset link has already been used or superseded. Please request a new reset link.' });
+    }
+    if (result.status === 'expired') {
+      return res.status(400).json({ valid: false, error: 'This password reset link has expired. Please request a new reset link.' });
+    }
+    if (result.status === 'deactivated') {
+      return res.status(403).json({ valid: false, error: 'This account has been deactivated. Please contact your administrator.' });
+    }
+
+    res.json({
+      valid: true,
+      account: {
+        name: result.user.name,
+        email: result.user.email,
+        username: result.user.username,
+        role: result.user.role,
+      },
+    });
+  } catch (err) {
+    console.error('[PasswordReset] Verify token error:', err.message);
+    res.status(500).json({ valid: false, error: 'Failed to verify password reset token.' });
+  }
+}
+
+// POST & GET /api/auth/verify-reset-token
+app.post('/api/auth/verify-reset-token', handleVerifyResetToken);
+app.get('/api/auth/verify-reset-token', handleVerifyResetToken);
+
+// POST /api/auth/reset-password
+app.post('/api/auth/reset-password', async (req, res) => {
+  const reqIp = getClientIp(req);
+  const resetLimit = checkAuthRateLimit('reset_pwd_ip', reqIp, 15, 15 * 60 * 1000);
+  if (!resetLimit.allowed) {
+    res.set('Retry-After', String(resetLimit.retryAfterSec));
+    return res.status(429).json({
+      error: 'Too many password reset attempts. Please wait a few minutes and try again.',
+    });
+  }
+
+  const { token, newPassword, confirmPassword } = req.body || {};
+  const cleanToken = String(token || '').trim();
+  const fp = getTokenFingerprint(cleanToken);
+
+  if (!cleanToken) {
+    return res.status(400).json({ error: 'Password reset token is required.' });
+  }
+  const strengthError = validateResetPasswordStrength(newPassword);
+  if (strengthError) {
+    return res.status(400).json({ error: strengthError });
+  }
+  if (confirmPassword !== undefined && String(newPassword) !== String(confirmPassword)) {
+    return res.status(400).json({ error: 'New password and confirm password do not match.' });
+  }
+
+  if (inFlightPasswordResets.has(fp)) {
+    return res.status(409).json({ error: 'Password reset is already being processed. Please wait.' });
+  }
+  inFlightPasswordResets.add(fp);
+
+  try {
+    const newHash = await bcrypt.hash(String(newPassword), 10);
+    const result = await consumePasswordResetTokenAndUpdatePassword({
+      rawToken: cleanToken,
+      passwordHash: newHash,
+    });
+
+    if (result.status === 'not_found') {
+      return res.status(404).json({ error: 'Invalid password reset link.' });
+    }
+    if (result.status === 'used') {
+      return res.status(400).json({ error: 'This password reset link has already been used or superseded. Please request a new reset link.' });
+    }
+    if (result.status === 'expired') {
+      return res.status(400).json({ error: 'This password reset link has expired. Please request a new reset link.' });
+    }
+    if (result.status === 'deactivated') {
+      return res.status(403).json({ error: 'Account has been deactivated. Please contact your administrator.' });
+    }
+
+    const updatedUser = result.user;
+    clearCachedTokenVersion(updatedUser.id);
+    console.log(`[PasswordReset] Password updated, token consumed & existing sessions invalidated: user ${updatedUser.id} (fp=${fp})`);
+
+    await addDocumentAuditLog({
+      employeeId: updatedUser.id,
+      action: 'PASSWORD_RESET_COMPLETED',
+      performedBy: updatedUser.name,
+      performedRole: updatedUser.role || 'user',
+      details: `Password reset completed successfully via single-use reset link (fp=${fp}); prior JWT sessions invalidated.`,
+      ipAddress: reqIp,
+    });
+
+    res.json({
+      success: true,
+      message: 'Your password has been reset successfully. Please sign in with your new password.',
+      role: updatedUser.role,
+      email: updatedUser.email,
+    });
+  } catch (err) {
+    console.error('[PasswordReset] Error completing reset:', err.message);
+    res.status(500).json({ error: err.message || 'Failed to reset password.' });
+  } finally {
+    inFlightPasswordResets.delete(fp);
+  }
+});
+
 app.patch('/api/admin/credentials', async (req, res) => {
   try {
     const { currentEmail, name, newEmail, currentPassword, newPassword } = req.body;
@@ -1380,16 +1717,18 @@ app.get('/api/employee/attendance/status', authenticateToken, async (req, res) =
   }
 });
 
-// POST /api/employee/attendance/verify (Combined Permanent Office QR + GPS with automatic Check-In / Check-Out)
+// POST /api/employee/attendance/verify (Combined Permanent Office QR + GPS with explicit Check-In / Check-Out tracing)
 app.post('/api/employee/attendance/verify', authenticateToken, async (req, res) => {
   try {
-    const { latitude, longitude, accuracyMeters, qrToken } = req.body;
+    const { latitude, longitude, accuracyMeters, qrToken, actionType, action, eventType } = req.body;
+    const requestedAction = actionType || action || eventType || '';
     const result = await attendanceService.verifyAndRecordAttendance({
       user: req.user,
       latitude,
       longitude,
       accuracyMeters,
       qrToken,
+      requestedAction,
     });
 
     const attPayload = {
@@ -1719,15 +2058,16 @@ app.get('/api/leaves/:id', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/admin/leaves/:id/approve (Admin only - atomic balance revalidation & approval)
+// POST /api/admin/leaves/:id/approve (Admin only - atomic balance revalidation & portal notification)
 app.post('/api/admin/leaves/:id/approve', requireAdmin, async (req, res) => {
   try {
     const adminComment = req.body?.adminComment || req.body?.comment || '';
+    const reviewerName = req.user.name || req.user.email || 'Admin';
     const result = await reviewLeaveRequestAtomic({
       requestId: req.params.id,
       action: 'APPROVE',
       adminId: req.user.id,
-      adminName: req.user.name || req.user.email || 'Admin',
+      adminName: reviewerName,
       adminComment,
     });
 
@@ -1757,15 +2097,16 @@ app.post('/api/admin/leaves/:id/approve', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/admin/leaves/:id/reject (Admin only - atomic rejection & balance reservation release)
+// POST /api/admin/leaves/:id/reject (Admin only - atomic rejection, balance release & portal notification)
 app.post('/api/admin/leaves/:id/reject', requireAdmin, async (req, res) => {
   try {
     const adminComment = req.body?.adminComment || req.body?.comment || req.body?.reason || '';
+    const reviewerName = req.user.name || req.user.email || 'Admin';
     const result = await reviewLeaveRequestAtomic({
       requestId: req.params.id,
       action: 'REJECT',
       adminId: req.user.id,
-      adminName: req.user.name || req.user.email || 'Admin',
+      adminName: reviewerName,
       adminComment,
     });
 
