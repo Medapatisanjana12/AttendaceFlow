@@ -1,3 +1,31 @@
+const path = require('path');
+const fs = require('fs');
+
+// Load local .env before initializing services (host env vars stay protected; later lines in .env override earlier duplicates)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  try {
+    const loadedKeys = new Set();
+    const envContent = fs.readFileSync(envPath, 'utf8');
+    envContent.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (trimmed && !trimmed.startsWith('#')) {
+        const idx = trimmed.indexOf('=');
+        if (idx !== -1) {
+          const key = trimmed.slice(0, idx).trim();
+          const val = trimmed.slice(idx + 1).trim().replace(/(^['"]|['"]$)/g, '');
+          if (process.env[key] === undefined || loadedKeys.has(key)) {
+            process.env[key] = val;
+            loadedKeys.add(key);
+          }
+        }
+      }
+    });
+  } catch (e) {
+    console.warn('[server] Error reading .env file:', e.message);
+  }
+}
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -5,13 +33,10 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const path = require('path');
-const fs = require('fs');
 const multer = require('multer');
 const googleDriveService = require('./googleDriveService');
 const cloudStorageService = require('./cloudStorageService');
 const emailService = require('./emailService');
-const brevoService = require('./brevoService');
 const { resolveFrontendUrl } = require('./urlConfig');
 const oauthStateManager = require('./oauthStateManager');
 const supabaseStorageService = require('./supabaseStorageService');
@@ -64,29 +89,6 @@ const {
   getAllAttendanceRecords,
   getAttendanceVerifications,
 } = require('./excelservice');
-
-// Automatically load local .env if it exists
-const envPath = path.join(__dirname, '.env');
-if (fs.existsSync(envPath)) {
-  try {
-    const envContent = fs.readFileSync(envPath, 'utf8');
-    envContent.split('\n').forEach((line) => {
-      const trimmed = line.trim();
-      if (trimmed && !trimmed.startsWith('#')) {
-        const idx = trimmed.indexOf('=');
-        if (idx !== -1) {
-          const key = trimmed.slice(0, idx).trim();
-          const val = trimmed.slice(idx + 1).trim().replace(/(^['"]|['"]$)/g, '');
-          if (!process.env[key]) {
-            process.env[key] = val;
-          }
-        }
-      }
-    });
-  } catch (e) {
-    console.warn('[server] Error reading .env file:', e.message);
-  }
-}
 
 // Secure credential storage (isolated from tasks.xlsx to prevent workbook locking)
 const CREDENTIALS_FILE = path.join(__dirname, '.credentials.json');
@@ -1373,15 +1375,15 @@ app.post('/api/admin/employees', async (req, res) => {
       employeeId: createdUser.id,
       recipientEmail: cleanPersonalEmail,
       subject: 'Welcome to AIMV Tech – Activate Your Employee Account',
-      provider: 'brevo',
+      provider: 'gmail_smtp',
       status: 'Processing',
     });
 
-    // 7. Dispatch Activation Email via Brevo API
+    // 7. Dispatch Activation Email via Gmail SMTP (Nodemailer)
     let emailResult = null;
     try {
       const resolvedPortalUrl = resolveFrontendUrl({ req });
-      emailResult = await brevoService.sendActivationEmail({
+      emailResult = await emailService.sendActivationEmailViaGmailSmtp({
         employeeName: createdUser.name,
         employeeId: createdUser.id || `EMP-${cleanUsername}`,
         personalEmail: cleanPersonalEmail,
@@ -1395,11 +1397,11 @@ app.post('/api/admin/employees', async (req, res) => {
       emailResult = {
         success: false,
         status: 'Failed',
-        error: sendErr.message,
+        error: emailService.sanitizeError(sendErr),
       };
     }
 
-    // 8. Update database according to Brevo response
+    // 8. Update database according to Gmail SMTP delivery response
     if (emailResult && emailResult.success) {
       await updateUser(createdUser.id, {
         onboardingEmailStatus: 'Accepted',
@@ -1415,10 +1417,10 @@ app.post('/api/admin/employees', async (req, res) => {
 
       await addDocumentAuditLog({
         employeeId: createdUser.id,
-        action: 'EMAIL_ACCEPTED_BREVO',
-        performedBy: 'Brevo API',
+        action: 'EMAIL_SENT_GMAIL_SMTP',
+        performedBy: 'Gmail SMTP',
         performedRole: 'system',
-        details: `Activation email accepted by Brevo for delivery to ${cleanPersonalEmail}. Message ID: ${emailResult.messageId || 'N/A'}.`,
+        details: `Activation email delivered via Gmail SMTP to ${cleanPersonalEmail}. Message ID: ${emailResult.messageId || 'N/A'}.`,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
       });
 
@@ -1434,14 +1436,14 @@ app.post('/api/admin/employees', async (req, res) => {
         position: createdUser.position,
         accountStatus: 'Pending Activation',
         emailStatus: 'Accepted',
-        emailProvider: 'brevo',
+        emailProvider: 'gmail_smtp',
         messageId: emailResult.messageId,
         recipientEmail: cleanPersonalEmail,
-        message: `Employee ${createdUser.name} created successfully. Account activation email accepted by Brevo and dispatched to ${cleanPersonalEmail}.`,
+        message: `Employee ${createdUser.name} created successfully. Account activation email sent via Gmail SMTP to ${cleanPersonalEmail}.`,
       });
     } else {
-      // Brevo send failed, but employee record is safely preserved for retry
-      const failReason = emailResult?.error || 'Unknown email delivery error';
+      // Email delivery failed, but employee record is safely preserved for retry
+      const failReason = emailResult?.error || 'Unknown Gmail SMTP delivery error';
       await updateUser(createdUser.id, {
         onboardingEmailStatus: 'Failed',
       });
@@ -1455,9 +1457,9 @@ app.post('/api/admin/employees', async (req, res) => {
       await addDocumentAuditLog({
         employeeId: createdUser.id,
         action: 'EMAIL_DELIVERY_FAILED',
-        performedBy: 'Brevo API',
+        performedBy: 'Gmail SMTP',
         performedRole: 'system',
-        details: `Failed to dispatch activation email to ${cleanPersonalEmail}: ${failReason}`,
+        details: `Failed to dispatch activation email via Gmail SMTP to ${cleanPersonalEmail}: ${failReason}`,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
       });
 
@@ -1475,7 +1477,7 @@ app.post('/api/admin/employees', async (req, res) => {
         emailStatus: 'Failed',
         emailError: failReason,
         recipientEmail: cleanPersonalEmail,
-        warning: `Employee record created, but Brevo activation email could not be sent: ${failReason}. You can retry anytime via 'Resend Activation Email'.`,
+        warning: `Employee record created, but Gmail SMTP activation email could not be sent: ${failReason}. You can retry anytime via 'Resend Mail'.`,
       });
     }
   } catch (err) {
@@ -1513,14 +1515,14 @@ async function handleResendActivation(req, res) {
       employeeId: user.id,
       recipientEmail: recipient,
       subject: 'Welcome to AIMV Tech – Activate Your Employee Account',
-      provider: 'brevo',
+      provider: 'gmail_smtp',
       status: 'Processing',
     });
 
-    console.log(`[Admin] Resending activation email for employee ${user.name} (${recipient})`);
+    console.log(`[Admin] Resending activation email via Gmail SMTP for employee ${user.name} (${recipient})`);
 
     const resolvedPortalUrl = resolveFrontendUrl({ req });
-    const emailResult = await brevoService.sendActivationEmail({
+    const emailResult = await emailService.sendActivationEmailViaGmailSmtp({
       employeeName: user.name,
       employeeId: user.id || `EMP-${user.username}`,
       personalEmail: recipient,
@@ -1546,10 +1548,10 @@ async function handleResendActivation(req, res) {
 
       await addDocumentAuditLog({
         employeeId: user.id,
-        action: 'EMAIL_RESENT_BREVO',
+        action: 'EMAIL_RESENT_GMAIL_SMTP',
         performedBy: 'Admin',
         performedRole: 'admin',
-        details: `Activation email re-sent via Brevo to ${recipient}. Message ID: ${emailResult.messageId || 'N/A'}.`,
+        details: `Activation email re-sent via Gmail SMTP to ${recipient}. Message ID: ${emailResult.messageId || 'N/A'}.`,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
       });
 
@@ -1558,12 +1560,13 @@ async function handleResendActivation(req, res) {
       return res.json({
         success: true,
         emailStatus: 'Accepted',
+        emailProvider: 'gmail_smtp',
         messageId: emailResult.messageId,
         recipientEmail: recipient,
-        message: `Activation email successfully re-sent to ${recipient} via Brevo.`,
+        message: `Activation email successfully re-sent to ${recipient} via Gmail SMTP.`,
       });
     } else {
-      const failReason = emailResult.error || 'Failed to dispatch email via Brevo';
+      const failReason = emailResult.error || 'Failed to dispatch email via Gmail SMTP';
       await updateUser(user.id, {
         onboardingEmailStatus: 'Failed',
       });
@@ -1599,24 +1602,23 @@ app.get('/api/admin/employees/:id/email-logs', async (req, res) => {
   }
 });
 
-// GET /api/brevo/status
-app.get('/api/brevo/status', async (req, res) => {
+// GET /api/smtp/status (and legacy alias /api/brevo/status without exposing credentials)
+app.get(['/api/smtp/status', '/api/email/status', '/api/brevo/status'], async (req, res) => {
   try {
-    const diagnostics = await brevoService.getDiagnostics();
+    const diagnostics = await emailService.getDiagnostics();
     res.json(diagnostics);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: emailService.sanitizeError(err) });
   }
 });
 
-// POST /api/webhooks/brevo
+// POST /api/webhooks/brevo (legacy webhook endpoint kept passive after migration to Gmail SMTP)
 app.post('/api/webhooks/brevo', async (req, res) => {
   try {
-    // 1. Verify webhook authenticity
-    const verification = brevoService.verifyWebhook(req);
-    if (!verification.verified) {
-      console.warn('[Brevo Webhook] Authenticity check failed:', verification.error);
-      return res.status(401).json({ error: verification.error });
+    const configuredSecret = (process.env.BREVO_WEBHOOK_SECRET || '').trim();
+    const receivedToken = req.headers['x-brevo-token'] || req.headers['x-webhook-token'] || req.query?.token;
+    if (configuredSecret && receivedToken !== configuredSecret) {
+      return res.status(401).json({ error: 'Unauthorized webhook request.' });
     }
 
     const payload = req.body;

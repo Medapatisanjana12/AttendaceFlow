@@ -2837,7 +2837,7 @@ async function addEmailLog({
   employeeId,
   recipientEmail,
   subject,
-  provider = 'brevo',
+  provider = 'gmail_smtp',
   providerMessageId = '',
   status = 'Processing',
   failureReason = '',
@@ -2870,7 +2870,7 @@ async function addEmailLog({
       employeeId || '',
       recipientEmail || '',
       subject || '',
-      provider || 'brevo',
+      provider || 'gmail_smtp',
       providerMessageId || '',
       status || 'Processing',
       now,
@@ -2905,36 +2905,40 @@ async function updateEmailLogStatus({ providerMessageId, recipientEmail, status,
     const sheet = workbook.getWorksheet('EmailLogs');
     if (!sheet) return null;
 
-    let updated = null;
+    let targetRow = null;
     const now = new Date().toISOString();
+    const cleanRecipient = String(recipientEmail || '').trim().toLowerCase();
 
+    // First look for exact providerMessageId match; otherwise pick the latest matching recipient row
+    let latestEmailMatch = null;
     sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1 || updated) return;
+      if (rowNumber === 1) return;
       const rowMsgId = getCellValueString(row.getCell(6));
       const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
-
-      const matchMsgId = providerMessageId && rowMsgId === providerMessageId;
-      const matchEmail = !providerMessageId && recipientEmail && rowEmail === recipientEmail.toLowerCase();
-
-      if (matchMsgId || matchEmail) {
-        if (status) row.getCell(7).value = status;
-        row.getCell(9).value = now;
-        if (failureReason) row.getCell(10).value = failureReason;
-
-        updated = {
-          id: getCellValueString(row.getCell(1)),
-          employeeId: getCellValueString(row.getCell(2)),
-          recipientEmail: rowEmail,
-          status: getCellValueString(row.getCell(7)),
-          updatedAt: now,
-        };
+      if (providerMessageId && rowMsgId === providerMessageId) {
+        targetRow = row;
+      } else if (cleanRecipient && rowEmail === cleanRecipient) {
+        latestEmailMatch = row;
       }
     });
 
-    if (updated) {
-      await safeWriteFile(workbook);
-    }
-    return updated;
+    if (!targetRow) targetRow = latestEmailMatch;
+    if (!targetRow) return null;
+
+    if (providerMessageId) targetRow.getCell(6).value = providerMessageId;
+    if (status) targetRow.getCell(7).value = status;
+    targetRow.getCell(9).value = now;
+    if (failureReason) targetRow.getCell(10).value = failureReason;
+
+    await safeWriteFile(workbook);
+    return {
+      id: getCellValueString(targetRow.getCell(1)),
+      employeeId: getCellValueString(targetRow.getCell(2)),
+      recipientEmail: getCellValueString(targetRow.getCell(3)).toLowerCase(),
+      providerMessageId: getCellValueString(targetRow.getCell(6)),
+      status: getCellValueString(targetRow.getCell(7)),
+      updatedAt: now,
+    };
   });
 }
 

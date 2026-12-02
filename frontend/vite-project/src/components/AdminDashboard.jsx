@@ -458,7 +458,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     try {
       setResendingEmpId(empId);
       const res = await axios.post(`${API_BASE_URL}/admin/employees/${empId}/resend-activation`);
-      alert(res.data?.message || `Activation email re-sent to ${emp.personalEmail || emp.email} via Brevo.`);
+      alert(res.data?.message || `Activation email re-sent to ${emp.personalEmail || emp.email} via Gmail SMTP.`);
       fetchUserModules();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to resend activation email.');
@@ -506,7 +506,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       } else {
         setEmpModalMsg({
           type: 'success',
-          text: res.data?.message || `Successfully created ${newEmpName} and sent activation email via Brevo.`,
+          text: res.data?.message || `Successfully created ${newEmpName} and sent activation email via Gmail SMTP.`,
         });
       }
 
@@ -1460,7 +1460,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                                         className="btn-tbl-sm"
                                         onClick={() => handleQuickResendActivation(m)}
                                         disabled={resendingEmpId === (m.userId || m.id)}
-                                        title="Resend activation email via Brevo"
+                                        title="Resend activation email via Gmail SMTP"
                                       >
                                         {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
                                       </button>
@@ -2057,14 +2057,14 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                   placeholder="e.g. employee.personal@gmail.com"
                 />
                 <small style={{ color: '#64748B', fontSize: '12px', marginTop: '4px', display: 'block' }}>
-                  Brevo will deliver the welcome email and account activation link to this address.
+                  Gmail SMTP will deliver the welcome email and account activation link to this address.
                 </small>
               </div>
 
               <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px 14px', marginBottom: '16px' }}>
                 <span style={{ fontSize: '12px', fontWeight: '700', color: '#0F172A', display: 'block', marginBottom: '4px' }}>Automated Account Activation</span>
                 <span style={{ fontSize: '12px', color: '#475569', lineHeight: '1.4', display: 'block' }}>
-                  A secure, single-use activation link will be automatically generated and sent to the employee's personal email via Brevo. The employee will create their own secure password during activation.
+                  A secure, single-use activation link will be automatically generated and sent to the employee's personal email via Gmail SMTP. The employee will create their own secure password during activation.
                 </span>
               </div>
 

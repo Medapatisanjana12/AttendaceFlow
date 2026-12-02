@@ -1,13 +1,11 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
-const brevoService = require('./brevoService');
 const { resolveFrontendUrl, buildActivationUrl } = require('./urlConfig');
 
 class EmailService {
   constructor() {
     this.resendClient = null;
     this.transporter = null;
-    this.brevo = brevoService;
     this.initClients();
   }
 
@@ -26,32 +24,324 @@ class EmailService {
       this.resendClient = null;
     }
 
-    // 2. Initialize SMTP Transporter as secondary/legacy fallback
-    const host = process.env.EMAIL_HOST || process.env.SMTP_HOST;
-    const user = process.env.EMAIL_USERNAME || process.env.SMTP_USER;
-    const pass = process.env.EMAIL_PASSWORD || process.env.SMTP_PASS;
-    const port = parseInt(process.env.EMAIL_PORT || process.env.SMTP_PORT || '587', 10);
-    const secure = process.env.EMAIL_SECURE === 'true' || port === 465;
-
-    if (host && user && pass) {
+    // 2. Initialize Gmail SMTP Transporter via Nodemailer (Host: smtp.gmail.com, Port: 465, Secure: true)
+    const smtpCfg = this.getSmtpConfig();
+    if (smtpCfg.configured) {
       try {
         this.transporter = nodemailer.createTransport({
-          host,
-          port,
-          secure,
-          auth: { user, pass },
+          host: smtpCfg.host,
+          port: smtpCfg.port,
+          secure: smtpCfg.secure,
+          auth: {
+            user: smtpCfg.user,
+            pass: smtpCfg.pass,
+          },
+          connectionTimeout: 15000,
+          greetingTimeout: 15000,
+          socketTimeout: 20000,
         });
-        console.log(`[EmailService] SMTP transporter initialized for host: ${host}:${port}`);
+        console.log(`[EmailService] Gmail SMTP transporter ready (${smtpCfg.host}:${smtpCfg.port}, secure=${smtpCfg.secure})`);
       } catch (err) {
-        console.error('[EmailService] Failed to initialize SMTP transporter:', err.message);
+        console.error('[EmailService] Failed to initialize Gmail SMTP transporter:', this.sanitizeError(err));
         this.transporter = null;
       }
     } else {
       this.transporter = null;
     }
 
-    if (!this.resendClient && !this.transporter) {
-      console.warn('[EmailService] Neither RESEND_API_KEY nor SMTP credentials configured. Live email delivery requires RESEND_API_KEY in backend/.env.');
+    if (!this.transporter && !this.resendClient) {
+      console.warn('[EmailService] Email delivery not configured. Set SMTP_USER and SMTP_APP_PASSWORD in backend/.env.');
+    }
+  }
+
+  getSmtpConfig() {
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+    const port = parseInt(process.env.SMTP_PORT || '465', 10) || 465;
+    const secureRaw = String(process.env.SMTP_SECURE || 'true').trim().toLowerCase();
+    const secure = secureRaw === 'true' || port === 465;
+    const user = (process.env.SMTP_USER || process.env.EMAIL_USERNAME || '').trim();
+    const rawPass = (process.env.SMTP_APP_PASSWORD || process.env.SMTP_PASS || process.env.EMAIL_PASSWORD || '').trim();
+    const pass = rawPass.replace(/\s+/g, '');
+    const fromName = (process.env.EMAIL_FROM_NAME || 'AIMV Tech HR Team').trim();
+    const configured = Boolean(
+      host &&
+      user &&
+      pass &&
+      !user.includes('your_') &&
+      !pass.includes('your_') &&
+      !pass.includes('placeholder')
+    );
+
+    return { host, port, secure, user, pass, fromName, configured };
+  }
+
+  getSmtpTransporter() {
+    const cfg = this.getSmtpConfig();
+    if (!cfg.configured) return null;
+    if (
+      !this.transporter ||
+      this._lastSmtpSig !== `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`
+    ) {
+      this.transporter = nodemailer.createTransport({
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        auth: { user: cfg.user, pass: cfg.pass },
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 20000,
+      });
+      this._lastSmtpSig = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`;
+    }
+    return { transporter: this.transporter, config: cfg };
+  }
+
+  sanitizeError(err) {
+    let msg = String(err?.message || err || 'Unknown SMTP error');
+    const pass = (process.env.SMTP_APP_PASSWORD || '').trim();
+    if (pass) {
+      msg = msg.split(pass).join('***').split(pass.replace(/\s+/g, '')).join('***');
+    }
+    return msg;
+  }
+
+  /**
+   * Preserved AIMV Tech responsive HTML activation email design.
+   */
+  generateAimvActivationHtml({ employeeName, employeeId, employeeEmail, activationUrl, portalUrl }) {
+    return `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Welcome to AIMV Tech – Activate Your Employee Account</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0F172A; line-height: 1.6;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F8FAFC; padding: 40px 15px;">
+    <tr>
+      <td align="center">
+        <!-- Main Card Container -->
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; background-color: #FFFFFF; border-radius: 8px; border: 1px solid #E2E8F0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+          <!-- Header Bar -->
+          <tr>
+            <td style="background-color: #0F172A; padding: 24px 32px; text-align: left; border-bottom: 2px solid #38BDF8;">
+              <span style="color: #FFFFFF; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">AIMV <span style="color: #38BDF8;">Tech</span></span>
+              <span style="display: block; color: #94A3B8; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px;">Employee Management Portal</span>
+            </td>
+          </tr>
+
+          <!-- Body Content -->
+          <tr>
+            <td style="padding: 32px 32px 28px 32px;">
+              <h2 style="margin: 0 0 16px 0; font-size: 18px; font-weight: 700; color: #0F172A;">Hello ${employeeName},</h2>
+              
+              <p style="margin: 0 0 14px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                Welcome to <strong>AIMV Tech</strong>!
+              </p>
+              <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                Your employee account has been successfully created by our HR team.
+              </p>
+
+              <!-- Account Details Box -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; margin: 20px 0 24px 0;">
+                <tr>
+                  <td style="padding: 18px 20px;">
+                    <p style="margin: 0 0 10px 0; font-size: 12px; font-weight: 700; color: #64748B; text-transform: uppercase; letter-spacing: 0.5px;">Here are your account details:</p>
+                    <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                      <tr>
+                        <td style="padding: 5px 0; font-size: 13px; color: #64748B; font-weight: 600;" width="38%">Employee Name:</td>
+                        <td style="padding: 5px 0; font-size: 13px; color: #0F172A; font-weight: 700;">${employeeName}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 5px 0; font-size: 13px; color: #64748B; font-weight: 600;">Employee ID:</td>
+                        <td style="padding: 5px 0; font-size: 13px; color: #0F172A; font-family: monospace; font-weight: 600;">${employeeId}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 5px 0; font-size: 13px; color: #64748B; font-weight: 600;">Registered Email:</td>
+                        <td style="padding: 5px 0; font-size: 13px; color: #0F172A; font-family: monospace;">${employeeEmail}</td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                To access your employee account, please activate your account and create your password using the button below.
+              </p>
+
+              <!-- Call To Action Button -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 28px 0 24px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="${activationUrl}" target="_blank" style="background-color: #2563EB; color: #FFFFFF; text-decoration: none; padding: 14px 34px; border-radius: 6px; font-size: 14px; font-weight: 700; display: inline-block; letter-spacing: 0.5px; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);">ACTIVATE MY ACCOUNT</a>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Direct Activation Link Fallback -->
+              <p style="margin: 0 0 20px 0; font-size: 12px; color: #64748B; word-break: break-all; line-height: 1.5;">
+                <strong>Activation link:</strong><br />
+                <a href="${activationUrl}" style="color: #2563EB; text-decoration: underline;">${activationUrl}</a>
+              </p>
+
+              <!-- Portal Information -->
+              <p style="margin: 0 0 20px 0; font-size: 13px; line-height: 1.6; color: #334155;">
+                After activating your account, you can log in to the AIMV Tech Employee Portal.<br />
+                <strong>Employee Portal:</strong> <a href="${portalUrl}" style="color: #2563EB; text-decoration: none;">${portalUrl}</a>
+              </p>
+
+              <!-- Security Warning Box -->
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FFFBEB; border-left: 4px solid #F59E0B; border-radius: 4px; margin: 20px 0;">
+                <tr>
+                  <td style="padding: 12px 16px; font-size: 12px; color: #92400E; line-height: 1.5;">
+                    For security reasons, this activation link is valid for a limited period and can only be used once.<br />
+                    If you did not expect this email, please contact the HR team.
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Sign-off -->
+              <p style="margin: 24px 0 0 0; font-size: 13px; color: #334155; line-height: 1.5;">
+                Regards,<br />
+                <strong style="color: #0F172A;">AIMV Tech HR Team</strong>
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 32px; text-align: center; font-size: 11px; color: #94A3B8; line-height: 1.5;">
+              &copy; ${new Date().getFullYear()} AIMV Tech. All rights reserved.<br />
+              This is an automated administrative notification. Please do not reply directly to this email.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  generateAimvActivationText({ employeeName, employeeId, employeeEmail, activationUrl, portalUrl }) {
+    return `Hello ${employeeName},
+
+Welcome to AIMV Tech!
+Your employee account has been successfully created by our HR team.
+
+Here are your account details:
+Employee Name: ${employeeName}
+Employee ID: ${employeeId}
+Registered Email: ${employeeEmail}
+
+To access your employee account, please activate your account and create your password using the button or link below.
+
+[ACTIVATE MY ACCOUNT]
+Activation link: ${activationUrl}
+
+After activating your account, you can log in to the AIMV Tech Employee Portal.
+Employee Portal: ${portalUrl}
+
+For security reasons, this activation link is valid for a limited period and can only be used once.
+
+If you did not expect this email, please contact the HR team.
+
+Regards,
+AIMV Tech HR Team`;
+  }
+
+  /**
+   * Sends the AIMV Tech employee activation email using Gmail SMTP (Nodemailer).
+   */
+  async sendActivationEmailViaGmailSmtp({
+    employeeName,
+    employeeId,
+    personalEmail,
+    officialEmail,
+    username,
+    activationToken,
+    portalUrl: customPortalUrl,
+    activationUrl: customActivationUrl,
+    req = null,
+  }) {
+    if (!personalEmail) {
+      throw new Error('Personal email address is required to deliver the employee account activation link.');
+    }
+
+    const smtp = this.getSmtpTransporter();
+    if (!smtp) {
+      throw new Error('Gmail SMTP is not configured. Please set SMTP_USER and SMTP_APP_PASSWORD in environment variables.');
+    }
+
+    const portalUrl = resolveFrontendUrl({ req, overrideUrl: customPortalUrl });
+    const activationUrl =
+      customActivationUrl ||
+      buildActivationUrl({ req, portalUrl, activationToken });
+
+    const recipient = personalEmail.trim().toLowerCase();
+    const resolvedEmpId = employeeId || `EMP-${username || 'NEW'}`;
+    const subject = 'Welcome to AIMV Tech – Activate Your Employee Account';
+    const html = this.generateAimvActivationHtml({
+      employeeName,
+      employeeId: resolvedEmpId,
+      employeeEmail: officialEmail || recipient,
+      activationUrl,
+      portalUrl,
+    });
+    const text = this.generateAimvActivationText({
+      employeeName,
+      employeeId: resolvedEmpId,
+      employeeEmail: officialEmail || recipient,
+      activationUrl,
+      portalUrl,
+    });
+
+    const fromHeader = `"${smtp.config.fromName.replace(/"/g, '')}" <${smtp.config.user}>`;
+
+    try {
+      console.log(`[EmailService] Sending activation email via Gmail SMTP (${smtp.config.host}:${smtp.config.port}) to: ${recipient}`);
+      const info = await smtp.transporter.sendMail({
+        from: fromHeader,
+        to: recipient,
+        subject,
+        html,
+        text,
+      });
+
+      const messageId = info?.messageId || null;
+      const accepted = Array.isArray(info?.accepted) ? info.accepted : [];
+      console.log(`[EmailService] Gmail SMTP delivered activation email to ${recipient}. Message ID: ${messageId || 'N/A'}`);
+
+      return {
+        success: true,
+        status: 'Accepted',
+        provider: 'gmail_smtp',
+        messageId,
+        rfcMessageId: messageId,
+        accepted,
+        response: info?.response || '',
+        recipient,
+        sender: smtp.config.user,
+        subject,
+        activationUrl,
+        portalUrl,
+        timestamp: new Date().toISOString(),
+      };
+    } catch (err) {
+      const safeError = this.sanitizeError(err);
+      console.error(`[EmailService] Gmail SMTP delivery error for ${recipient}:`, safeError);
+      return {
+        success: false,
+        status: 'Failed',
+        provider: 'gmail_smtp',
+        error: safeError,
+        recipient,
+        sender: smtp.config.user,
+        subject,
+        activationUrl,
+        portalUrl,
+        timestamp: new Date().toISOString(),
+      };
     }
   }
 
@@ -63,13 +353,12 @@ class EmailService {
   }
 
   isConfigured() {
-    return Boolean(this.brevo.isConfigured() || this.getClient() || this.transporter);
+    return Boolean(this.getSmtpConfig().configured || this.getClient());
   }
 
   getProvider() {
-    if (this.brevo.isConfigured()) return 'brevo';
+    if (this.getSmtpConfig().configured) return 'gmail_smtp';
     if (this.getClient()) return 'resend';
-    if (this.transporter) return 'smtp';
     return 'none';
   }
 
@@ -78,12 +367,18 @@ class EmailService {
   }
 
   /**
-   * Diagnostic check for Resend API key and sending domain status
+   * Diagnostic check for Gmail SMTP & optional Resend configuration (never exposes secrets)
    */
   async getDiagnostics() {
+    const smtpCfg = this.getSmtpConfig();
     const resendApiKey = process.env.RESEND_API_KEY || '';
     const emailFrom = process.env.EMAIL_FROM || process.env.RESEND_FROM || '';
-    const frontendUrl = this.getFrontendBaseUrl();
+    let frontendUrl = '';
+    try {
+      frontendUrl = this.getFrontendBaseUrl();
+    } catch (err) {
+      frontendUrl = `CONFIGURATION ERROR: ${err.message}`;
+    }
     const client = this.getClient();
     const hasResendKey = Boolean(
       resendApiKey &&
@@ -93,6 +388,11 @@ class EmailService {
 
     const diagnostics = {
       provider: this.getProvider(),
+      smtpConfigured: smtpCfg.configured,
+      smtpHost: smtpCfg.host,
+      smtpPort: smtpCfg.port,
+      smtpSecure: smtpCfg.secure,
+      smtpFromName: smtpCfg.fromName,
       resendConfigured: hasResendKey,
       hasApiKey: Boolean(resendApiKey),
       maskedApiKey: resendApiKey ? `${resendApiKey.substring(0, 6)}...${resendApiKey.slice(-4)}` : null,
@@ -236,19 +536,38 @@ class EmailService {
   }
 
   /**
-   * Dispatches the account activation email to the employee's personal email address via Resend.
+   * Dispatches the account activation email to the employee's personal email address.
+   * Primary provider: Gmail SMTP via Nodemailer.
    */
   async sendActivationEmail({
     employeeName,
+    employeeId,
     personalEmail,
     officialEmail,
     username,
     activationToken,
-    companyName = 'Workly Enterprise',
+    portalUrl: customPortalUrl,
+    activationUrl: customActivationUrl,
+    companyName = 'AIMV Tech',
     req = null,
   }) {
     if (!personalEmail) {
       throw new Error('Personal email address is required for onboarding activation email delivery.');
+    }
+
+    // 0. Primary Provider: Gmail SMTP via Nodemailer
+    if (this.getSmtpConfig().configured) {
+      return this.sendActivationEmailViaGmailSmtp({
+        employeeName,
+        employeeId,
+        personalEmail,
+        officialEmail,
+        username,
+        activationToken,
+        portalUrl: customPortalUrl,
+        activationUrl: customActivationUrl,
+        req,
+      });
     }
 
     const client = this.getClient();
@@ -256,38 +575,27 @@ class EmailService {
     const activationLink = buildActivationUrl({ req, portalUrl, activationToken });
 
     const subject = `Activate Your ${companyName} Account – ${employeeName}`;
-    const html = this.generateActivationHtml({
+    const html = this.generateAimvActivationHtml({
       employeeName,
-      companyName,
-      username,
-      officialEmail,
-      activationLink,
-      loginUrl: portalUrl,
+      employeeId: employeeId || `EMP-${username || 'NEW'}`,
+      employeeEmail: officialEmail || personalEmail,
+      activationUrl: activationLink,
+      portalUrl,
     });
-    const text = `Hello ${employeeName},\n\nAn account has been created for you at ${companyName}.\n\nPlease activate your account and set your permanent password using the following link:\n${activationLink}\n\nOfficial Email: ${officialEmail}\nUsername: @${username}\n\nThis activation link expires in 72 hours.\n\nThank you,\n${companyName}`;
+    const text = this.generateAimvActivationText({
+      employeeName,
+      employeeId: employeeId || `EMP-${username || 'NEW'}`,
+      employeeEmail: officialEmail || personalEmail,
+      activationUrl: activationLink,
+      portalUrl,
+    });
 
     const from =
       process.env.EMAIL_FROM ||
       process.env.RESEND_FROM ||
-      `Workly Enterprise <onboarding@resend.dev>`;
+      `AIMV Tech <onboarding@resend.dev>`;
 
-    // 0. Primary Provider: Brevo Delivery
-    if (this.brevo.isConfigured() || process.env.BREVO_API_KEY) {
-      console.log(`[EmailService] Prioritizing Brevo delivery for activation email to: ${personalEmail}`);
-      const brevoResult = await this.brevo.sendActivationEmail({
-        employeeName,
-        employeeId: username || `EMP-${Date.now()}`,
-        personalEmail,
-        officialEmail,
-        username,
-        activationToken,
-        portalUrl,
-        activationUrl: activationLink,
-      });
-      return brevoResult;
-    }
-
-    // 1. Secondary: Resend Delivery
+    // 1. Secondary Fallback: Resend Delivery
     if (client) {
       try {
         console.log(`[EmailService] Dispatching activation email via Resend to: ${personalEmail} (From: ${from})`);
@@ -357,53 +665,13 @@ class EmailService {
       }
     }
 
-    // 2. Secondary: SMTP Delivery
-    if (this.transporter) {
-      try {
-        console.log(`[EmailService] Dispatching activation email via SMTP to: ${personalEmail}`);
-        const info = await this.transporter.sendMail({
-          from,
-          to: personalEmail,
-          subject,
-          html,
-          text,
-        });
-        console.log(`[EmailService] SMTP email sent. Message ID: ${info.messageId}`);
-        return {
-          success: true,
-          status: 'Accepted',
-          provider: 'smtp',
-          messageId: info.messageId,
-          rfcMessageId: info.messageId,
-          recipient: personalEmail,
-          sender: from,
-          subject,
-          activationLink,
-          timestamp: new Date().toISOString(),
-        };
-      } catch (err) {
-        console.error('[EmailService] SMTP send error:', err.message);
-        return {
-          success: false,
-          status: 'Failed',
-          provider: 'smtp',
-          error: err.message,
-          recipient: personalEmail,
-          sender: from,
-          subject,
-          activationLink,
-          timestamp: new Date().toISOString(),
-        };
-      }
-    }
-
-    // 3. Neither provider configured
-    console.error(`[EmailService] Real email delivery failed: RESEND_API_KEY is not configured in backend/.env.`);
+    // 2. Neither provider configured
+    console.error('[EmailService] Email delivery failed: SMTP_USER and SMTP_APP_PASSWORD are not configured.');
     return {
       success: false,
       status: 'Failed',
       provider: 'none',
-      error: 'RESEND_API_KEY is missing in backend/.env. Real email delivery to personal inboxes cannot proceed without a valid Resend API key.',
+      error: 'Gmail SMTP credentials (SMTP_USER and SMTP_APP_PASSWORD) are missing or incomplete.',
       recipient: personalEmail,
       sender: from,
       subject,

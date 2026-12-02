@@ -60,7 +60,7 @@ export default function EmployeeProfileModal({
       const res = await axios.post(`${API_BASE_URL}/admin/employees/${empId}/resend-activation`);
       setActionMsg({
         type: 'success',
-        text: res.data?.message || 'Activation email successfully re-sent via Brevo!',
+        text: res.data?.message || 'Activation email successfully re-sent via Gmail SMTP!',
       });
       if (onEmployeeUpdated) onEmployeeUpdated();
     } catch (err) {
@@ -864,7 +864,7 @@ export default function EmployeeProfileModal({
               <div className="account-actions-card">
                 <div className="account-actions-header">
                   <div>
-                    <h4>Account Activation & Brevo Email Delivery</h4>
+                    <h4>Account Activation & Email Delivery</h4>
                     <p>Track transactional onboarding email status and resend activation links to personal email.</p>
                   </div>
                 </div>
@@ -883,7 +883,7 @@ export default function EmployeeProfileModal({
                     </div>
                     <div>
                       <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Delivery Provider:</span>
-                      <span style={{ color: '#0F172A' }}>Brevo Transactional Email</span>
+                      <span style={{ color: '#0F172A' }}>Gmail SMTP (Nodemailer)</span>
                     </div>
                     <div>
                       <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Last Dispatched:</span>
