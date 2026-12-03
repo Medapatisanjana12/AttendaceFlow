@@ -3,6 +3,7 @@
 
 export const ADMIN_TAB_PATHS = {
   dashboard: '/admin/dashboard',
+  accessRequests: '/admin/access-requests',
   attendance: '/admin/attendance',
   leaves: '/admin/leave-management',
   performance: '/admin/employee-performance',
@@ -26,6 +27,8 @@ const PATH_TO_ADMIN_TAB = {
   '/admin': 'dashboard',
   '/admin/': 'dashboard',
   '/admin/dashboard': 'dashboard',
+  '/admin/access-requests': 'accessRequests',
+  '/admin/requests': 'accessRequests',
   '/admin/attendance': 'attendance',
   '/admin/attendance-logs': 'attendance',
   '/admin/leave-management': 'leaves',
@@ -66,7 +69,7 @@ export function normalizePathname(rawPath = '/') {
 export function matchRoute(rawPath = window.location.pathname) {
   const path = normalizePathname(rawPath);
 
-  if (path === '/' || path === '/activate' || path === '/activate-account') {
+  if (path === '/') {
     return { kind: 'public', page: 'landing', path };
   }
   if (path === '/reset-password') {

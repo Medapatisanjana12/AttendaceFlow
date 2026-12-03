@@ -507,7 +507,7 @@ export default function AdminAttendanceLocationPanel() {
     capturedReading && capturedReading.accuracyMeters <= thresholds.maxAdminRegistrationAccuracyMeters;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="att-admin-panel">
       {/* TOP GRID: OFFICE LOCATION SETTINGS + DYNAMIC QR KIOSK */}
       <div className="att-mgmt-top-grid">
         {/* CARD 1: OFFICE LOCATION SETTINGS */}
@@ -910,8 +910,8 @@ export default function AdminAttendanceLocationPanel() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="table-header-flex">
+      <div className="card att-records-card">
+        <div className="att-records-header">
           <div>
             <h3 className="section-card-title">Employee Attendance Records & Timing Classification</h3>
             <p className="section-card-subtitle">
@@ -921,22 +921,20 @@ export default function AdminAttendanceLocationPanel() {
           <div className="att-filters-toolbar">
             <input
               type="date"
-              className="formal-input"
+              className="formal-input att-filter-control"
               value={filterDate}
               onChange={(e) => setFilterDate(e.target.value)}
-              style={{ width: 'auto' }}
               title="Filter by Date"
             />
             {filterDate && (
-              <button type="button" className="btn-tbl-sm" onClick={() => setFilterDate('')}>
+              <button type="button" className="btn-tbl-sm att-filter-reset-btn" onClick={() => setFilterDate('')}>
                 All Dates
               </button>
             )}
             <select
-              className="formal-select"
+              className="formal-select att-filter-control"
               value={filterDept}
               onChange={(e) => setFilterDept(e.target.value)}
-              style={{ width: 'auto' }}
             >
               <option value="All">All Departments</option>
               <option value="IT">IT</option>
@@ -945,30 +943,27 @@ export default function AdminAttendanceLocationPanel() {
               <option value="Marketing">Marketing</option>
             </select>
             <select
-              className="formal-select"
+              className="formal-select att-filter-control"
               value={filterArrival}
               onChange={(e) => setFilterArrival(e.target.value)}
-              style={{ width: 'auto' }}
             >
               <option value="All">Arrival: All</option>
               <option value="On Time">On Time Arrivals</option>
               <option value="Late">Late Arrivals</option>
             </select>
             <select
-              className="formal-select"
+              className="formal-select att-filter-control"
               value={filterDeparture}
               onChange={(e) => setFilterDeparture(e.target.value)}
-              style={{ width: 'auto' }}
             >
               <option value="All">Departure: All</option>
               <option value="On Time">On Time Departures</option>
               <option value="Early">Early Departures</option>
             </select>
             <select
-              className="formal-select"
+              className="formal-select att-filter-control"
               value={filterAttStatus}
               onChange={(e) => setFilterAttStatus(e.target.value)}
-              style={{ width: 'auto' }}
             >
               <option value="All">Attendance: All</option>
               <option value="Complete">Complete</option>
@@ -976,7 +971,7 @@ export default function AdminAttendanceLocationPanel() {
             </select>
             <input
               type="text"
-              className="formal-search-input"
+              className="formal-search-input att-filter-search"
               placeholder="Search employee name or ID..."
               value={filterSearch}
               onChange={(e) => setFilterSearch(e.target.value)}

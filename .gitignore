@@ -2,6 +2,7 @@ node_modules/
 .DS_Store
 *.log
 .env
+.env.sentry-build-plugin
 .credentials.json
 .oauth_state_store.json
 *.bak

@@ -9,12 +9,26 @@ class EmailService {
     this.initClients();
   }
 
+  _cleanEnv(value) {
+    return String(value ?? '')
+      .trim()
+      .replace(/^(['"])(.*)\1$/, '$2')
+      .trim();
+  }
+
+  _maskEmail(email) {
+    const clean = this._cleanEnv(email);
+    const at = clean.indexOf('@');
+    if (at <= 1) return clean ? '***' : '';
+    return `${clean.slice(0, 2)}***${clean.slice(at)}`;
+  }
+
   initClients() {
-    // 1. Initialize Resend Client
-    const resendApiKey = process.env.RESEND_API_KEY;
+    // 1. Initialize Resend Client (optional fallback for transactional reset emails)
+    const resendApiKey = this._cleanEnv(process.env.RESEND_API_KEY);
     if (resendApiKey && !resendApiKey.includes('your_') && !resendApiKey.includes('placeholder')) {
       try {
-        this.resendClient = new Resend(resendApiKey.trim());
+        this.resendClient = new Resend(resendApiKey);
         console.log('[EmailService] Resend SDK client successfully initialized.');
       } catch (err) {
         console.error('[EmailService] Failed to initialize Resend client:', err.message);
@@ -26,53 +40,111 @@ class EmailService {
 
     // 2. Initialize Gmail SMTP Transporter via Nodemailer (Host: smtp.gmail.com, Port: 465, Secure: true)
     const smtpCfg = this.getSmtpConfig();
+    if (smtpCfg.warnings.length > 0) {
+      smtpCfg.warnings.forEach((warning) => console.warn(`[EmailService] Config warning: ${warning}`));
+    }
     if (smtpCfg.configured) {
       try {
         this.transporter = this._createSmtpTransport(smtpCfg);
-        console.log(`[EmailService] Gmail SMTP transporter ready (${smtpCfg.host}:${smtpCfg.port}, secure=${smtpCfg.secure}, family=4)`);
+        this._lastSmtpSig = this._getSmtpSignature(smtpCfg);
+        console.log(
+          `[EmailService] Gmail SMTP transporter ready (${smtpCfg.host}:${smtpCfg.port}, secure=${smtpCfg.secure}, user=${this._maskEmail(smtpCfg.user)}, family=4)`
+        );
       } catch (err) {
         console.error('[EmailService] Failed to initialize Gmail SMTP transporter:', this.sanitizeError(err));
         this.transporter = null;
+        this._lastSmtpSig = null;
       }
     } else {
       this.transporter = null;
+      this._lastSmtpSig = null;
     }
 
     if (!this.transporter && !this.resendClient) {
-      console.warn('[EmailService] Email delivery not configured. Set SMTP_USER and SMTP_APP_PASSWORD in backend/.env.');
+      console.warn('[EmailService] Email delivery not configured. Set SMTP_USER and SMTP_APP_PASSWORD in environment variables.');
     }
   }
 
-  getSmtpConfig() {
-    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-    const port = parseInt(process.env.SMTP_PORT || '465', 10) || 465;
-    const secureRaw = String(process.env.SMTP_SECURE || 'true').trim().toLowerCase();
-    const secure = secureRaw === 'true' || port === 465;
-    const user = (process.env.SMTP_USER || process.env.EMAIL_USERNAME || '').trim();
-    const rawPass = (
-      process.env.SMTP_APP_PASSWORD ||
-      process.env.SMTP_PASSWORD ||
-      process.env.SMTP_PASS ||
-      process.env.EMAIL_PASSWORD ||
-      ''
-    ).trim();
-    const pass = rawPass.replace(/\s+/g, '');
-    const fromName = (process.env.EMAIL_FROM_NAME || 'AIMV Tech HR Team').trim();
-    const configured = Boolean(
-      host &&
-      user &&
-      pass &&
-      !user.includes('your_') &&
-      !pass.includes('your_') &&
-      !pass.includes('placeholder')
-    );
+  _getSmtpSignature(cfg) {
+    return `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`;
+  }
 
-    return { host, port, secure, user, pass, fromName, configured };
+  getSmtpConfig() {
+    const rawHost = process.env.SMTP_HOST;
+    const host = this._cleanEnv(rawHost) || 'smtp.gmail.com';
+    const port = parseInt(this._cleanEnv(process.env.SMTP_PORT) || '465', 10) || 465;
+    const secureEnv = this._cleanEnv(process.env.SMTP_SECURE).toLowerCase();
+    // Port 465 requires implicit TLS (secure=true); port 587 uses STARTTLS (secure=false)
+    const secure = port === 465 ? true : port === 587 ? false : secureEnv === 'true';
+
+    const rawUser = String(process.env.SMTP_USER ?? '');
+    const rawAppPass = String(process.env.SMTP_APP_PASSWORD ?? '');
+    const user = this._cleanEnv(rawUser);
+    const cleanedAppPass = this._cleanEnv(rawAppPass);
+    const pass = cleanedAppPass.replace(/\s+/g, '');
+    const fromName = this._cleanEnv(process.env.EMAIL_FROM_NAME) || 'AIMV Tech HR Team';
+
+    const warnings = [];
+    if (host.toLowerCase() !== 'smtp.gmail.com') {
+      warnings.push(`SMTP_HOST is "${host}" instead of "smtp.gmail.com".`);
+    }
+    if (port === 465 && secureEnv === 'false') {
+      warnings.push('SMTP_PORT=465 requires implicit TLS; overriding secure to true.');
+    }
+    if (port === 587 && secureEnv === 'true') {
+      warnings.push('SMTP_PORT=587 requires STARTTLS; overriding secure to false.');
+    }
+    if (rawUser && rawUser !== rawUser.trim()) {
+      warnings.push('SMTP_USER contains leading or trailing whitespace; trimmed automatically.');
+    }
+    if (rawAppPass && (rawAppPass !== rawAppPass.trim() || /\s/.test(cleanedAppPass))) {
+      warnings.push('SMTP_APP_PASSWORD contains whitespace; stripped automatically.');
+    }
+
+    const unusedLegacyVars = [
+      'SMTP_PASSWORD',
+      'SMTP_PASS',
+      'EMAIL_PASSWORD',
+      'EMAIL_USERNAME',
+      'GMAIL_USER',
+      'GMAIL_APP_PASSWORD',
+    ].filter((name) => Boolean(this._cleanEnv(process.env[name])));
+    if (unusedLegacyVars.length > 0) {
+      warnings.push(
+        `Ignored alternative env var(s): ${unusedLegacyVars.join(', ')}. Configure SMTP_USER and SMTP_APP_PASSWORD instead.`
+      );
+    }
+
+    const isPlaceholderUser = !user || /your_|your-|placeholder|example\.com/i.test(user);
+    const isPlaceholderPass = !pass || /your_|your-|placeholder|changeme/i.test(pass);
+    const isGmailHost = host.toLowerCase() === 'smtp.gmail.com';
+    const appPasswordFormatValid = /^[a-zA-Z0-9]{16}$/.test(pass);
+
+    if (isGmailHost && pass && !isPlaceholderPass && !appPasswordFormatValid) {
+      warnings.push(
+        'SMTP_APP_PASSWORD does not match Google\'s 16-character App Password format. Ensure you are NOT using your normal Gmail account password.'
+      );
+    }
+
+    const configured = Boolean(host && !isPlaceholderUser && !isPlaceholderPass);
+
+    return {
+      host,
+      port,
+      secure,
+      user,
+      pass,
+      fromName,
+      configured,
+      appPasswordFormatValid,
+      passLength: pass.length,
+      warnings,
+    };
   }
 
   _createSmtpTransport(cfg, overrides = {}) {
     const port = overrides.port ?? cfg.port;
-    const secure = overrides.secure ?? (port === 465 ? true : cfg.secure);
+    const secure = overrides.secure ?? (port === 465 ? true : port === 587 ? false : cfg.secure);
     return nodemailer.createTransport({
       host: cfg.host,
       port,
@@ -97,7 +169,7 @@ class EmailService {
   getSmtpTransporter() {
     const cfg = this.getSmtpConfig();
     if (!cfg.configured) return null;
-    const sig = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass.length}`;
+    const sig = this._getSmtpSignature(cfg);
     if (!this.transporter || this._lastSmtpSig !== sig) {
       this.transporter = this._createSmtpTransport(cfg);
       this._lastSmtpSig = sig;
@@ -107,13 +179,38 @@ class EmailService {
 
   sanitizeError(err) {
     let msg = String(err?.message || err || 'Unknown SMTP error');
-    const pass = (process.env.SMTP_APP_PASSWORD || '').trim();
-    const user = (process.env.SMTP_USER || '').trim();
-    if (pass) {
-      msg = msg.split(pass).join('***').split(pass.replace(/\s+/g, '')).join('***');
+    const secretEnvNames = [
+      'SMTP_APP_PASSWORD',
+      'SMTP_PASSWORD',
+      'SMTP_PASS',
+      'EMAIL_PASSWORD',
+      'GMAIL_APP_PASSWORD',
+      'RESEND_API_KEY',
+    ];
+    for (const envName of secretEnvNames) {
+      const raw = String(process.env[envName] || '');
+      const cleaned = this._cleanEnv(raw);
+      const compact = cleaned.replace(/\s+/g, '');
+      for (const candidate of [raw, cleaned, compact]) {
+        if (candidate) {
+          msg = msg.split(candidate).join('***');
+        }
+      }
     }
-    if (user && msg.includes(user)) {
-      msg = msg.split(user).join('[SMTP_USER]');
+
+    for (const userEnvName of ['SMTP_USER', 'EMAIL_USERNAME', 'GMAIL_USER']) {
+      const cleanedUser = this._cleanEnv(process.env[userEnvName]);
+      if (cleanedUser && msg.includes(cleanedUser)) {
+        msg = msg.split(cleanedUser).join(`[${userEnvName}]`);
+      }
+    }
+
+    const smtpUser = this._cleanEnv(process.env.SMTP_USER);
+    const smtpPass = this._cleanEnv(process.env.SMTP_APP_PASSWORD).replace(/\s+/g, '');
+    if (smtpUser && smtpPass) {
+      const b64Plain = Buffer.from(`\u0000${smtpUser}\u0000${smtpPass}`).toString('base64');
+      const b64Pass = Buffer.from(smtpPass).toString('base64');
+      msg = msg.split(b64Plain).join('***').split(b64Pass).join('***');
     }
     return msg;
   }
@@ -126,6 +223,127 @@ class EmailService {
       msg.includes('timeout') ||
       msg.includes('timed out')
     );
+  }
+
+  _isAuthFailure(err) {
+    const code = String(err?.code || '').toUpperCase();
+    const responseCode = Number(err?.responseCode || 0);
+    const msg = String(err?.message || '');
+    return (
+      code === 'EAUTH' ||
+      responseCode === 535 ||
+      /535[- ]5\.7\.8|Username and Password not accepted|Invalid login/i.test(msg)
+    );
+  }
+
+  _formatSmtpFailure(err, cfg = this.getSmtpConfig()) {
+    const safeError = this.sanitizeError(err);
+    const isTimeout = this._isConnectionFailure(err);
+    const isAuthFailure = this._isAuthFailure(err);
+    const isRenderFreeEnv = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+
+    let userMessage = safeError;
+    let troubleshooting = null;
+
+    if (isAuthFailure) {
+      userMessage =
+        'Gmail SMTP authentication failed (535-5.7.8 Username and Password not accepted). Generate a fresh 16-character Google App Password (with 2-Step Verification enabled) and update SMTP_USER and SMTP_APP_PASSWORD in your backend hosting environment variables.';
+      troubleshooting =
+        'Cause: Gmail rejected SMTP_USER / SMTP_APP_PASSWORD. Ensure 2-Step Verification is ON, do NOT use your normal Gmail password, paste the 16-character App Password without quotes/typos into SMTP_APP_PASSWORD, and redeploy your backend host (e.g., Vercel Environment Variables).';
+    } else if (isTimeout && isRenderFreeEnv) {
+      userMessage =
+        'Gmail SMTP connection timed out on ports 465 and 587. Render Free Tier blocks outbound SMTP ports (25, 465, 587).';
+    } else if (isTimeout) {
+      userMessage = `Gmail SMTP connection timed out (${safeError}). Check network firewall rules for ports 465/587.`;
+    }
+
+    return {
+      safeError,
+      isTimeout,
+      isAuthFailure,
+      errorCode: err?.code || null,
+      responseCode: err?.responseCode || null,
+      command: err?.command || null,
+      userMessage,
+      troubleshooting,
+      host: cfg?.host || 'smtp.gmail.com',
+      port: cfg?.port || 465,
+      secure: Boolean(cfg?.secure),
+    };
+  }
+
+  async verifySmtpConnection() {
+    const smtp = this.getSmtpTransporter();
+    const cfg = this.getSmtpConfig();
+
+    if (!smtp) {
+      console.warn('[EmailService] SMTP verify skipped: SMTP_USER or SMTP_APP_PASSWORD is missing or placeholder.');
+      return {
+        configured: false,
+        verified: false,
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        userMasked: this._maskEmail(cfg.user),
+        authFailure: false,
+        connectionFailure: false,
+        warnings: cfg.warnings,
+        error: 'Gmail SMTP is not configured. Set SMTP_USER and SMTP_APP_PASSWORD in backend environment variables.',
+      };
+    }
+
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const transport = isServerless ? this._createSmtpTransport(smtp.config) : smtp.transporter;
+    try {
+      await transport.verify();
+      console.log(
+        `[EmailService] Gmail SMTP connection verified (${smtp.config.host}:${smtp.config.port}, secure=${smtp.config.secure}, user=${this._maskEmail(smtp.config.user)})`
+      );
+      return {
+        configured: true,
+        verified: true,
+        host: smtp.config.host,
+        port: smtp.config.port,
+        secure: smtp.config.secure,
+        userMasked: this._maskEmail(smtp.config.user),
+        appPasswordFormatValid: smtp.config.appPasswordFormatValid,
+        authFailure: false,
+        connectionFailure: false,
+        warnings: smtp.config.warnings,
+        error: null,
+      };
+    } catch (err) {
+      const formatted = this._formatSmtpFailure(err, smtp.config);
+      console.error(
+        `[EmailService] Gmail SMTP verify failed (${smtp.config.host}:${smtp.config.port}, secure=${smtp.config.secure}, user=${this._maskEmail(smtp.config.user)}, code=${formatted.errorCode || 'N/A'}, responseCode=${formatted.responseCode || 'N/A'}):`,
+        formatted.safeError
+      );
+      if (formatted.troubleshooting) {
+        console.error(`[EmailService] ${formatted.troubleshooting}`);
+      }
+      return {
+        configured: true,
+        verified: false,
+        host: smtp.config.host,
+        port: smtp.config.port,
+        secure: smtp.config.secure,
+        userMasked: this._maskEmail(smtp.config.user),
+        appPasswordFormatValid: smtp.config.appPasswordFormatValid,
+        authFailure: formatted.isAuthFailure,
+        connectionFailure: formatted.isTimeout,
+        errorCode: formatted.errorCode,
+        responseCode: formatted.responseCode,
+        warnings: smtp.config.warnings,
+        error: formatted.userMessage,
+        rawError: formatted.safeError,
+      };
+    } finally {
+      if (isServerless && transport) {
+        try {
+          transport.close();
+        } catch (_) {}
+      }
+    }
   }
 
   /**
@@ -388,30 +606,25 @@ AIMV Tech HR Team`;
         timestamp: new Date().toISOString(),
       };
     } catch (err) {
-      const safeError = this.sanitizeError(err);
-      const isTimeout = this._isConnectionFailure(err);
-      const isRenderFreeEnv = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+      const formatted = this._formatSmtpFailure(err, smtp.config);
 
       console.error(
-        `[EmailService] Gmail SMTP delivery error for ${recipient} (code=${err?.code || 'N/A'}, command=${err?.command || 'N/A'}):`,
-        safeError
+        `[EmailService] Gmail SMTP delivery error for ${recipient} (host=${formatted.host}:${formatted.port}, secure=${formatted.secure}, user=${this._maskEmail(smtp.config.user)}, code=${formatted.errorCode || 'N/A'}, responseCode=${formatted.responseCode || 'N/A'}, command=${formatted.command || 'N/A'}):`,
+        formatted.safeError
       );
-
-      let userMessage = safeError;
-      if (isTimeout && isRenderFreeEnv) {
-        userMessage =
-          'Gmail SMTP connection timed out on ports 465 and 587. Render Free Tier blocks outbound SMTP ports (25, 465, 587).';
-      } else if (isTimeout) {
-        userMessage = `Gmail SMTP connection timed out (${safeError}). Check network firewall rules for ports 465/587.`;
+      if (formatted.troubleshooting) {
+        console.error(`[EmailService] ${formatted.troubleshooting}`);
       }
 
       return {
         success: false,
         status: 'Failed',
         provider: 'gmail_smtp',
-        isConnectionTimeout: isTimeout,
-        errorCode: err?.code || null,
-        error: userMessage,
+        isConnectionTimeout: formatted.isTimeout,
+        isAuthFailure: formatted.isAuthFailure,
+        errorCode: formatted.errorCode,
+        responseCode: formatted.responseCode,
+        error: formatted.userMessage,
         recipient,
         sender: smtp.config.user,
         subject,
@@ -453,10 +666,10 @@ AIMV Tech HR Team`;
   /**
    * Diagnostic check for Gmail SMTP & optional Resend configuration (never exposes secrets)
    */
-  async getDiagnostics() {
+  async getDiagnostics({ verify = false } = {}) {
     const smtpCfg = this.getSmtpConfig();
-    const resendApiKey = process.env.RESEND_API_KEY || '';
-    const emailFrom = process.env.EMAIL_FROM || process.env.RESEND_FROM || '';
+    const resendApiKey = this._cleanEnv(process.env.RESEND_API_KEY);
+    const emailFrom = this._cleanEnv(process.env.EMAIL_FROM || process.env.RESEND_FROM);
     let frontendUrl = '';
     try {
       frontendUrl = this.getFrontendBaseUrl();
@@ -476,7 +689,11 @@ AIMV Tech HR Team`;
       smtpHost: smtpCfg.host,
       smtpPort: smtpCfg.port,
       smtpSecure: smtpCfg.secure,
+      smtpUserMasked: this._maskEmail(smtpCfg.user),
+      smtpAppPasswordFormatValid: smtpCfg.appPasswordFormatValid,
+      smtpWarnings: smtpCfg.warnings,
       smtpFromName: smtpCfg.fromName,
+      smtpVerification: null,
       resendConfigured: hasResendKey,
       hasApiKey: Boolean(resendApiKey),
       maskedApiKey: resendApiKey ? `${resendApiKey.substring(0, 6)}...${resendApiKey.slice(-4)}` : null,
@@ -489,6 +706,10 @@ AIMV Tech HR Team`;
       domains: null,
       domainError: null,
     };
+
+    if (verify) {
+      diagnostics.smtpVerification = await this.verifySmtpConnection();
+    }
 
     if (client && hasResendKey) {
       try {
@@ -859,8 +1080,14 @@ AIMV Tech Support`;
           subject,
         };
       } catch (err) {
-        const safeError = this.sanitizeError(err);
-        console.error('[EmailService] Transactional SMTP error:', safeError);
+        const formatted = this._formatSmtpFailure(err, smtp.config);
+        console.error(
+          `[EmailService] Transactional SMTP error for ${recipient} (host=${formatted.host}:${formatted.port}, secure=${formatted.secure}, user=${this._maskEmail(smtp.config.user)}, code=${formatted.errorCode || 'N/A'}, responseCode=${formatted.responseCode || 'N/A'}):`,
+          formatted.safeError
+        );
+        if (formatted.troubleshooting) {
+          console.error(`[EmailService] ${formatted.troubleshooting}`);
+        }
         const resendClient = this.getClient();
         if (resendClient) {
           const fallback = await this.sendViaResendFallback({
@@ -877,7 +1104,11 @@ AIMV Tech Support`;
           success: false,
           status: 'Failed',
           provider: 'gmail_smtp',
-          error: safeError,
+          isAuthFailure: formatted.isAuthFailure,
+          isConnectionTimeout: formatted.isTimeout,
+          errorCode: formatted.errorCode,
+          responseCode: formatted.responseCode,
+          error: formatted.userMessage,
           recipient,
           sender: smtp.config.user,
           subject,

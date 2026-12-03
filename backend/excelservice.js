@@ -9,7 +9,7 @@ const supabaseClientManager = require('./supabaseClient');
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const BUNDLED_FILE_PATH = path.join(__dirname, 'tasks.xlsx');
-const FILE_PATH = IS_SERVERLESS ? path.join(os.tmpdir(), 'tasks.xlsx') : BUNDLED_FILE_PATH;
+const FILE_PATH = process.env.WORKLY_EXCEL_PATH || (IS_SERVERLESS ? path.join(os.tmpdir(), 'tasks.xlsx') : BUNDLED_FILE_PATH);
 const CLOUD_STATE_BUCKET = 'employee-documents';
 const CLOUD_STATE_OBJECT = '_system_state/tasks.xlsx';
 let lastCloudSyncMs = 0;
@@ -626,11 +626,17 @@ async function ensureInitializedInternal() {
       { header: 'onboardingEmailSentAt', key: 'onboardingEmailSentAt', width: 25 },
       { header: 'brevoMessageId', key: 'brevoMessageId', width: 40 },
       { header: 'tokenVersion', key: 'tokenVersion', width: 16 },
+      { header: 'registrationDate', key: 'registrationDate', width: 25 },
+      { header: 'approvedAt', key: 'approvedAt', width: 25 },
+      { header: 'approvedBy', key: 'approvedBy', width: 30 },
+      { header: 'rejectedAt', key: 'rejectedAt', width: 25 },
+      { header: 'rejectedBy', key: 'rejectedBy', width: 30 },
+      { header: 'rejectionReason', key: 'rejectionReason', width: 40 },
     ];
 
     // Seed default Admin account
     const defaultAdminHash = await bcrypt.hash('admin123', 10);
-    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Active', 'false', '', '', 'Sent', new Date().toISOString(), '', '1']);
+    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Approved', 'false', '', '', 'Admin Approved', new Date().toISOString(), '', '1', '2023-01-15T00:00:00.000Z', '2023-01-15T00:00:00.000Z', 'System', '', '', '']);
 
     // Sheet 3: Attachments
     const attachmentSheet = workbook.addWorksheet('Attachments');
@@ -1098,6 +1104,21 @@ async function ensureInitializedInternal() {
           userSheet.getColumn(20).width = 16;
           needsSave = true;
         }
+        const approvalCols = [
+          [21, 'registrationDate', 25],
+          [22, 'approvedAt', 25],
+          [23, 'approvedBy', 30],
+          [24, 'rejectedAt', 25],
+          [25, 'rejectedBy', 30],
+          [26, 'rejectionReason', 40],
+        ];
+        for (const [colIdx, headerName, width] of approvalCols) {
+          if (userSheet.getCell(1, colIdx).value !== headerName) {
+            userSheet.getCell(1, colIdx).value = headerName;
+            userSheet.getColumn(colIdx).width = width;
+            needsSave = true;
+          }
+        }
 
         userSheet.eachRow((row, rowNumber) => {
           if (rowNumber === 1) return;
@@ -1106,7 +1127,7 @@ async function ensureInitializedInternal() {
             needsSave = true;
           }
           if (!row.getCell(13).value) {
-            row.getCell(13).value = 'Active';
+            row.getCell(13).value = 'Approved';
             needsSave = true;
           }
           if (row.getCell(14).value === undefined || row.getCell(14).value === null || row.getCell(14).value === '') {
@@ -1120,11 +1141,15 @@ async function ensureInitializedInternal() {
             row.getCell(16).value = '';
           }
           if (!row.getCell(17).value) {
-            row.getCell(17).value = 'Sent';
+            row.getCell(17).value = 'Not Required';
             needsSave = true;
           }
           if (!row.getCell(18).value) {
             row.getCell(18).value = getCellValueString(row.getCell(9)) || new Date().toISOString();
+            needsSave = true;
+          }
+          if (!row.getCell(21).value) {
+            row.getCell(21).value = getCellValueString(row.getCell(18)) || getCellValueString(row.getCell(9)) || new Date().toISOString();
             needsSave = true;
           }
         });
@@ -1536,10 +1561,21 @@ async function initExcel() {
 
 // --- USER AUTH FUNCTIONS ---
 
+function normalizeAccountStatus(rawStatus) {
+  const s = String(rawStatus || '').trim().toLowerCase();
+  if (!s || s === 'approved' || s === 'active') return 'approved';
+  if (s === 'pending' || s === 'pending approval' || s === 'pending activation') return 'pending';
+  if (s === 'rejected') return 'rejected';
+  if (s === 'deactivated' || s === 'inactive' || s === 'disabled') return 'deactivated';
+  return 'pending';
+}
+
 function _mapUserRow(row) {
   const rowName = getCellValueString(row.getCell(2)) || 'User';
   const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
   const rowUsername = getCellValueString(row.getCell(6)) || rowName.toLowerCase().replace(/\s+/g, '_');
+  const joiningDate = getCellValueString(row.getCell(9)) || '';
+  const accountStatus = getCellValueString(row.getCell(13)) || 'Active';
   return {
     id: getCellValueString(row.getCell(1)),
     name: rowName,
@@ -1549,18 +1585,25 @@ function _mapUserRow(row) {
     username: rowUsername,
     department: getCellValueString(row.getCell(7)) || 'IT',
     position: getCellValueString(row.getCell(8)) || 'Team Specialist',
-    joiningDate: getCellValueString(row.getCell(9)) || '',
+    joiningDate,
     contactNumber: getCellValueString(row.getCell(10)) || '',
     resume: getCellValueString(row.getCell(11)) || '',
     personalEmail: getCellValueString(row.getCell(12)) || rowEmail,
-    accountStatus: getCellValueString(row.getCell(13)) || 'Active',
+    accountStatus,
+    normalizedStatus: normalizeAccountStatus(accountStatus),
     mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
     tempPasswordExpiresAt: getCellValueString(row.getCell(15)) || '',
     activationToken: getCellValueString(row.getCell(16)) || '',
-    onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Sent',
+    onboardingEmailStatus: getCellValueString(row.getCell(17)) || 'Not Required',
     onboardingEmailSentAt: getCellValueString(row.getCell(18)) || '',
     brevoMessageId: getCellValueString(row.getCell(19)) || '',
     tokenVersion: parseInt(getCellValueString(row.getCell(20)) || '1', 10) || 1,
+    registrationDate: getCellValueString(row.getCell(21)) || getCellValueString(row.getCell(18)) || joiningDate || '',
+    approvedAt: getCellValueString(row.getCell(22)) || '',
+    approvedBy: getCellValueString(row.getCell(23)) || '',
+    rejectedAt: getCellValueString(row.getCell(24)) || '',
+    rejectedBy: getCellValueString(row.getCell(25)) || '',
+    rejectionReason: getCellValueString(row.getCell(26)) || '',
   };
 }
 
@@ -1934,12 +1977,25 @@ async function consumePasswordResetTokenAndUpdatePassword({ rawToken, passwordHa
   });
 }
 
-async function getUserTokenVersion(userId) {
+async function getUserAuthState(userId) {
   if (!userId) return null;
   const user = await findUserById(userId);
   if (!user) return null;
-  if (user.accountStatus === 'Deactivated') return -1;
-  return Number(user.tokenVersion) || 1;
+  const normalizedStatus = normalizeAccountStatus(user.accountStatus);
+  return {
+    id: user.id,
+    role: user.role,
+    accountStatus: user.accountStatus,
+    normalizedStatus,
+    tokenVersion: Number(user.tokenVersion) || 1,
+  };
+}
+
+async function getUserTokenVersion(userId) {
+  const state = await getUserAuthState(userId);
+  if (!state) return null;
+  if (state.normalizedStatus !== 'approved') return -1;
+  return state.tokenVersion;
 }
 
 async function updateUser(userId, updates = {}) {
@@ -1973,27 +2029,17 @@ async function updateUser(userId, updates = {}) {
         if (updates.onboardingEmailStatus !== undefined) row.getCell(17).value = updates.onboardingEmailStatus;
         if (updates.onboardingEmailSentAt !== undefined) row.getCell(18).value = updates.onboardingEmailSentAt;
         if (updates.brevoMessageId !== undefined) row.getCell(19).value = updates.brevoMessageId;
+        if (updates.tokenVersion !== undefined) row.getCell(20).value = String(updates.tokenVersion);
+        if (updates.registrationDate !== undefined) row.getCell(21).value = updates.registrationDate;
+        if (updates.approvedAt !== undefined) row.getCell(22).value = updates.approvedAt;
+        if (updates.approvedBy !== undefined) row.getCell(23).value = updates.approvedBy;
+        if (updates.rejectedAt !== undefined) row.getCell(24).value = updates.rejectedAt;
+        if (updates.rejectedBy !== undefined) row.getCell(25).value = updates.rejectedBy;
+        if (updates.rejectionReason !== undefined) row.getCell(26).value = updates.rejectionReason;
 
-        updatedRecord = {
-          id: getCellValueString(row.getCell(1)),
-          name: getCellValueString(row.getCell(2)),
-          email: getCellValueString(row.getCell(3)),
-          role: getCellValueString(row.getCell(5)),
-          username: getCellValueString(row.getCell(6)),
-          department: getCellValueString(row.getCell(7)),
-          position: getCellValueString(row.getCell(8)),
-          joiningDate: getCellValueString(row.getCell(9)),
-          contactNumber: getCellValueString(row.getCell(10)),
-          resume: getCellValueString(row.getCell(11)),
-          personalEmail: getCellValueString(row.getCell(12)),
-          accountStatus: getCellValueString(row.getCell(13)),
-          mustChangePassword: getCellValueString(row.getCell(14)) === 'true',
-          tempPasswordExpiresAt: getCellValueString(row.getCell(15)),
-          activationToken: getCellValueString(row.getCell(16)),
-          onboardingEmailStatus: getCellValueString(row.getCell(17)),
-          onboardingEmailSentAt: getCellValueString(row.getCell(18)),
-          brevoMessageId: getCellValueString(row.getCell(19)),
-        };
+        const mapped = _mapUserRow(row);
+        delete mapped.passwordHash;
+        updatedRecord = mapped;
       }
     });
 
@@ -2194,48 +2240,74 @@ async function registerUser({
   contactNumber = '',
   resume = '',
   personalEmail = '',
-  accountStatus = 'Active',
+  accountStatus = 'Pending Approval',
   mustChangePassword = false,
   tempPasswordExpiresAt = '',
   activationToken = '',
-  onboardingEmailStatus = 'Not Sent',
+  onboardingEmailStatus = 'Not Required',
   onboardingEmailSentAt = '',
   brevoMessageId = '',
+  registrationDate = '',
+  approvedAt = '',
+  approvedBy = '',
+  rejectedAt = '',
+  rejectedBy = '',
+  rejectionReason = '',
 }) {
   return withExcelLock(async () => {
     await ensureInitializedInternal();
-    const existingEmail = await findUserByNameOrEmail(email);
-    if (existingEmail) {
-      throw new Error('Email is already registered');
-    }
 
-    const cleanUsername = (username || name || email.split('@')[0])
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPersonalEmail = (personalEmail || cleanEmail).trim().toLowerCase();
+    const cleanUsername = (username || name || cleanEmail.split('@')[0])
       .trim()
       .toLowerCase()
-      .replace(/[^a-zA-Z0-9_-]/g, '');
+      .replace(/[^a-zA-Z0-9._-]/g, '');
 
-    const existingUsername = await findUserByNameOrEmail(cleanUsername);
-    if (existingUsername) {
-      throw new Error('Username is already taken, please choose another');
-    }
-
-    const cleanDepartment = (department || 'IT').trim();
-    const cleanPosition = (position || (role === 'admin' ? 'System Administrator' : 'Associate Specialist')).trim();
-    const cleanJoiningDate = (joiningDate || new Date().toISOString().split('T')[0]).trim();
-    const cleanContact = (contactNumber || '').trim();
-    const cleanResume = (resume || '').trim();
-    const cleanPersonalEmail = (personalEmail || email).trim().toLowerCase();
+    if (!cleanEmail) throw new Error('Email is required');
+    if (!cleanUsername) throw new Error('Username is required');
 
     const workbook = new ExcelJS.Workbook();
     await safeReadFile(workbook);
     const sheet = workbook.getWorksheet('Users');
+    if (!sheet) throw new Error('Users sheet not found');
+
+    let emailConflict = false;
+    let usernameConflict = false;
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const rowEmail = getCellValueString(row.getCell(3)).trim().toLowerCase();
+      const rowPersonal = getCellValueString(row.getCell(12)).trim().toLowerCase();
+      const rowUsername = getCellValueString(row.getCell(6)).trim().toLowerCase();
+      if (rowEmail === cleanEmail || (rowPersonal && rowPersonal === cleanEmail)) {
+        emailConflict = true;
+      }
+      if (rowUsername && rowUsername === cleanUsername) {
+        usernameConflict = true;
+      }
+    });
+
+    if (emailConflict) {
+      throw new Error('Email is already registered');
+    }
+    if (usernameConflict) {
+      throw new Error('Username is already taken, please choose another');
+    }
+
+    const nowIso = new Date().toISOString();
+    const cleanDepartment = (department || 'IT').trim();
+    const cleanPosition = (position || (role === 'admin' ? 'System Administrator' : 'Associate Specialist')).trim();
+    const cleanJoiningDate = (joiningDate || nowIso.split('T')[0]).trim();
+    const cleanContact = (contactNumber || '').trim();
+    const cleanResume = (resume || '').trim();
+    const cleanRegDate = (registrationDate || nowIso).trim();
 
     const passwordHash = await bcrypt.hash(password, 10);
     const newUser = {
       id: Date.now().toString(),
       name: name.trim(),
       username: cleanUsername,
-      email: email.trim().toLowerCase(),
+      email: cleanEmail,
       role,
       department: cleanDepartment,
       position: cleanPosition,
@@ -2244,12 +2316,20 @@ async function registerUser({
       resume: cleanResume,
       personalEmail: cleanPersonalEmail,
       accountStatus,
+      normalizedStatus: normalizeAccountStatus(accountStatus),
       mustChangePassword,
       tempPasswordExpiresAt,
       activationToken,
       onboardingEmailStatus,
       onboardingEmailSentAt,
       brevoMessageId,
+      tokenVersion: 1,
+      registrationDate: cleanRegDate,
+      approvedAt,
+      approvedBy,
+      rejectedAt,
+      rejectedBy,
+      rejectionReason,
     };
 
     sheet.addRow([
@@ -2272,6 +2352,13 @@ async function registerUser({
       newUser.onboardingEmailStatus,
       newUser.onboardingEmailSentAt,
       newUser.brevoMessageId,
+      '1',
+      newUser.registrationDate,
+      newUser.approvedAt,
+      newUser.approvedBy,
+      newUser.rejectedAt,
+      newUser.rejectedBy,
+      newUser.rejectionReason,
     ]);
 
     await syncUserProgressSheet(workbook);
@@ -2668,46 +2755,151 @@ async function getAllUsers() {
     if (userSheet) {
       userSheet.eachRow((row, rowNumber) => {
         if (rowNumber === 1) return;
-        const uName = getCellValueString(row.getCell(2)) || 'Team Member';
-        const uEmail = getCellValueString(row.getCell(3)).toLowerCase();
-        const uUsername = getCellValueString(row.getCell(6)) || uName.toLowerCase().replace(/\s+/g, '_');
-        const uRole = getCellValueString(row.getCell(5)) || 'user';
-        const uDept = getCellValueString(row.getCell(7)) || (uRole === 'admin' ? 'Management' : 'IT');
-        const uPos = getCellValueString(row.getCell(8)) || (uRole === 'admin' ? 'System Administrator' : 'Associate Specialist');
-        const uJoiningDate = getCellValueString(row.getCell(9)) || '';
-        const uContact = getCellValueString(row.getCell(10)) || '';
-        const uResume = getCellValueString(row.getCell(11)) || '';
-        const uPersonalEmail = getCellValueString(row.getCell(12)) || uEmail;
-        const uAccountStatus = getCellValueString(row.getCell(13)) || 'Active';
-        const uMustChangePassword = getCellValueString(row.getCell(14)) === 'true';
-        const uTempPasswordExpiresAt = getCellValueString(row.getCell(15)) || '';
-        const uActivationToken = getCellValueString(row.getCell(16)) || '';
-        const uOnboardingEmailStatus = getCellValueString(row.getCell(17)) || 'Sent';
-        const uOnboardingEmailSentAt = getCellValueString(row.getCell(18)) || '';
-
-        users.push({
-          id: getCellValueString(row.getCell(1)),
-          name: uName,
-          username: uUsername,
-          email: uEmail,
-          role: uRole,
-          department: uDept,
-          position: uPos,
-          joiningDate: uJoiningDate,
-          contactNumber: uContact,
-          resume: uResume,
-          personalEmail: uPersonalEmail,
-          accountStatus: uAccountStatus,
-          mustChangePassword: uMustChangePassword,
-          tempPasswordExpiresAt: uTempPasswordExpiresAt,
-          activationToken: uActivationToken,
-          onboardingEmailStatus: uOnboardingEmailStatus,
-          onboardingEmailSentAt: uOnboardingEmailSentAt,
-        });
+        const mapped = _mapUserRow(row);
+        delete mapped.passwordHash;
+        users.push(mapped);
       });
     }
     return users;
   });
+}
+
+async function getEmployeeAccessRequests({ status = 'All', search = '', sort = 'newest' } = {}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const scanRequests = async () => {
+      const workbook = new ExcelJS.Workbook();
+      await safeReadFile(workbook);
+      const userSheet = workbook.getWorksheet('Users');
+      const items = [];
+      if (userSheet) {
+        userSheet.eachRow((row, rowNumber) => {
+          if (rowNumber === 1) return;
+          const mapped = _mapUserRow(row);
+          if (mapped.role === 'admin') return;
+          delete mapped.passwordHash;
+          delete mapped.activationToken;
+          items.push({
+            ...mapped,
+            employeeCode: `EMP-${mapped.id}`,
+            phoneNumber: mapped.contactNumber || '',
+            registrationDate: mapped.registrationDate || mapped.joiningDate || '',
+          });
+        });
+      }
+      return items;
+    };
+
+    await _refreshFromCloudOnRead({ forceCheck: false });
+    const allItems = await scanRequests();
+
+    const summary = {
+      totalRequests: allItems.length,
+      pendingRequests: allItems.filter((u) => u.normalizedStatus === 'pending').length,
+      approvedRequests: allItems.filter((u) => u.normalizedStatus === 'approved').length,
+      rejectedRequests: allItems.filter((u) => u.normalizedStatus === 'rejected').length,
+    };
+
+    const filterNorm = String(status || 'All').trim().toLowerCase();
+    const q = String(search || '').trim().toLowerCase();
+
+    const filtered = allItems.filter((u) => {
+      const statusOk =
+        filterNorm === 'all' ||
+        u.normalizedStatus === filterNorm ||
+        String(u.accountStatus || '').toLowerCase() === filterNorm;
+      if (!statusOk) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.personalEmail || '').toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q) ||
+        (u.phoneNumber || '').toLowerCase().includes(q) ||
+        (u.department || '').toLowerCase().includes(q) ||
+        u.employeeCode.toLowerCase().includes(q)
+      );
+    });
+
+    const sortDir = String(sort || 'newest').toLowerCase() === 'oldest' ? 1 : -1;
+    filtered.sort((a, b) => {
+      const tA = Date.parse(a.registrationDate || a.joiningDate || 0) || Number(a.id) || 0;
+      const tB = Date.parse(b.registrationDate || b.joiningDate || 0) || Number(b.id) || 0;
+      return (tA - tB) * sortDir;
+    });
+
+    return { summary, requests: filtered };
+  });
+}
+
+async function _transitionEmployeeAccess({ userId, decision, adminIdentifier, reason = '' }) {
+  if (!userId) throw new Error('Employee ID is required');
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const userSheet = workbook.getWorksheet('Users');
+    if (!userSheet) throw new Error('Users sheet not found');
+
+    let targetRow = null;
+    userSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || targetRow) return;
+      if (getCellValueString(row.getCell(1)) === String(userId).trim()) {
+        targetRow = row;
+      }
+    });
+
+    if (!targetRow) throw new Error('Employee request not found');
+    const existing = _mapUserRow(targetRow);
+    if (existing.role === 'admin') {
+      throw new Error('Administrator accounts cannot be modified through employee access requests.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = String(adminIdentifier || 'Admin').trim();
+    const nextTokenVersion = (Number(existing.tokenVersion) || 1) + 1;
+
+    if (decision === 'approve') {
+      targetRow.getCell(13).value = 'Approved';
+      targetRow.getCell(14).value = 'false';
+      targetRow.getCell(15).value = '';
+      targetRow.getCell(16).value = '';
+      targetRow.getCell(17).value = 'Admin Approved';
+      targetRow.getCell(22).value = nowIso;
+      targetRow.getCell(23).value = actor;
+      targetRow.getCell(24).value = '';
+      targetRow.getCell(25).value = '';
+      targetRow.getCell(26).value = '';
+    } else if (decision === 'reject') {
+      targetRow.getCell(13).value = 'Rejected';
+      targetRow.getCell(16).value = '';
+      targetRow.getCell(17).value = 'Admin Rejected';
+      targetRow.getCell(20).value = String(nextTokenVersion);
+      targetRow.getCell(22).value = '';
+      targetRow.getCell(23).value = '';
+      targetRow.getCell(24).value = nowIso;
+      targetRow.getCell(25).value = actor;
+      targetRow.getCell(26).value = String(reason || '').trim();
+    } else {
+      throw new Error('Invalid access decision');
+    }
+
+    const updated = _mapUserRow(targetRow);
+    delete updated.passwordHash;
+    delete updated.activationToken;
+
+    await syncUserProgressSheet(workbook);
+    await safeWriteFile(workbook);
+    return updated;
+  });
+}
+
+async function approveEmployeeAccess({ userId, adminIdentifier }) {
+  return _transitionEmployeeAccess({ userId, decision: 'approve', adminIdentifier });
+}
+
+async function rejectEmployeeAccess({ userId, adminIdentifier, reason = '' }) {
+  return _transitionEmployeeAccess({ userId, decision: 'reject', adminIdentifier, reason });
 }
 
 async function getUserProgressModules() {
@@ -2751,42 +2943,9 @@ async function getUserProgressModules() {
     if (userSheet) {
       userSheet.eachRow((row, rowNumber) => {
         if (rowNumber === 1) return;
-        const uName = getCellValueString(row.getCell(2)) || 'Team Member';
-        const uEmail = getCellValueString(row.getCell(3)).toLowerCase();
-        const uUsername = getCellValueString(row.getCell(6)) || uName.toLowerCase().replace(/\s+/g, '_');
-        const uRole = getCellValueString(row.getCell(5)) || 'user';
-        const uDept = getCellValueString(row.getCell(7)) || (uRole === 'admin' ? 'Management' : 'IT');
-        const uPos = getCellValueString(row.getCell(8)) || (uRole === 'admin' ? 'System Administrator' : 'Associate Specialist');
-        const uJoiningDate = getCellValueString(row.getCell(9)) || '';
-        const uContact = getCellValueString(row.getCell(10)) || '';
-        const uResume = getCellValueString(row.getCell(11)) || '';
-        const uPersonalEmail = getCellValueString(row.getCell(12)) || uEmail;
-        const uAccountStatus = getCellValueString(row.getCell(13)) || 'Active';
-        const uMustChangePassword = getCellValueString(row.getCell(14)) === 'true';
-        const uTempPasswordExpiresAt = getCellValueString(row.getCell(15)) || '';
-        const uActivationToken = getCellValueString(row.getCell(16)) || '';
-        const uOnboardingEmailStatus = getCellValueString(row.getCell(17)) || 'Sent';
-        const uOnboardingEmailSentAt = getCellValueString(row.getCell(18)) || '';
-
-        users.push({
-          id: getCellValueString(row.getCell(1)),
-          name: uName,
-          username: uUsername,
-          email: uEmail,
-          role: uRole,
-          department: uDept,
-          position: uPos,
-          joiningDate: uJoiningDate,
-          contactNumber: uContact,
-          resume: uResume,
-          personalEmail: uPersonalEmail,
-          accountStatus: uAccountStatus,
-          mustChangePassword: uMustChangePassword,
-          tempPasswordExpiresAt: uTempPasswordExpiresAt,
-          activationToken: uActivationToken,
-          onboardingEmailStatus: uOnboardingEmailStatus,
-          onboardingEmailSentAt: uOnboardingEmailSentAt,
-        });
+        const mapped = _mapUserRow(row);
+        delete mapped.passwordHash;
+        users.push(mapped);
       });
     }
 
@@ -2857,8 +3016,15 @@ async function getUserProgressModules() {
         resume: user.resume || '',
         personalEmail: user.personalEmail || user.email,
         accountStatus: user.accountStatus || 'Active',
+        normalizedStatus: normalizeAccountStatus(user.accountStatus),
         mustChangePassword: Boolean(user.mustChangePassword),
-        onboardingEmailStatus: user.onboardingEmailStatus || 'Sent',
+        registrationDate: user.registrationDate || user.joiningDate || '',
+        approvedAt: user.approvedAt || '',
+        approvedBy: user.approvedBy || '',
+        rejectedAt: user.rejectedAt || '',
+        rejectedBy: user.rejectedBy || '',
+        rejectionReason: user.rejectionReason || '',
+        onboardingEmailStatus: user.onboardingEmailStatus || 'Not Required',
         onboardingEmailSentAt: user.onboardingEmailSentAt || '',
         documentsCount: docCounts[user.id] || 0,
         totalAssigned,
@@ -6710,7 +6876,12 @@ module.exports = {
   createPasswordResetTokenAtomic,
   verifyPasswordResetToken,
   consumePasswordResetTokenAndUpdatePassword,
+  normalizeAccountStatus,
+  getUserAuthState,
   getUserTokenVersion,
+  getEmployeeAccessRequests,
+  approveEmployeeAccess,
+  rejectEmployeeAccess,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,

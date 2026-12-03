@@ -9,6 +9,7 @@ import DepartmentsView from './DepartmentsView';
 import AdminAttendanceLocationPanel from './AdminAttendanceLocationPanel';
 import AdminLeaveManagementPanel from './AdminLeaveManagementPanel';
 import AdminPerformancePanel from './AdminPerformancePanel';
+import AdminAccessRequestsPanel from './AdminAccessRequestsPanel';
 import HrdCategoryFormFields, {
   createEmptyInternDetails,
   createEmptyCompany,
@@ -92,8 +93,9 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
   const [submissionFilter, setSubmissionFilter] = useState('All');
   const [submissionSearch, setSubmissionSearch] = useState('');
 
-  // Admin Credentials Modal State
+  // Admin Credentials & Pending Counters
   const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
+  const [pendingAccessCount, setPendingAccessCount] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [adminName, setAdminName] = useState(adminUser?.name || 'System Admin');
   const [adminEmail, setAdminEmail] = useState(adminUser?.email || 'admin@company.com');
@@ -299,6 +301,17 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       .catch(() => {});
   };
 
+  const fetchPendingAccessCount = () => {
+    axios
+      .get(`${API_BASE_URL}/admin/access-requests/pending`)
+      .then((res) => {
+        if (res.data?.summary) {
+          setPendingAccessCount(res.data.summary.pendingRequests || 0);
+        }
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     fetchTasks();
     fetchAttachments();
@@ -307,6 +320,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     fetchDepartments();
     fetchDriveStatus();
     fetchPendingLeavesCount();
+    fetchPendingAccessCount();
 
     socket.connect();
     socket.emit('join_room', { role: 'admin' });
@@ -338,6 +352,12 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       fetchUserModules();
       fetchAttendanceLogs();
       fetchDepartments();
+      fetchPendingAccessCount();
+    });
+
+    socket.on('access_requests_updated', () => {
+      fetchPendingAccessCount();
+      fetchUserModules();
     });
 
     socket.on('departments_updated', () => {
@@ -353,6 +373,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       socket.off('task_assigned');
       socket.off('status_updated');
       socket.off('user_modules_updated');
+      socket.off('access_requests_updated');
       socket.off('departments_updated');
       socket.off('leave_updated');
       socket.disconnect();
@@ -471,32 +492,6 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     reader.readAsDataURL(file);
   };
 
-  const [resendingEmpId, setResendingEmpId] = useState(null);
-
-  const handleQuickResendActivation = async (emp) => {
-    const empId = emp.userId || emp.id;
-    if (resendingEmpId) return;
-    try {
-      setResendingEmpId(empId);
-      const res = await axios.post(
-        `${API_BASE_URL}/admin/employees/${empId}/resend-activation`,
-        {},
-        { timeout: 35000 }
-      );
-      alert(res.data?.message || `Activation email re-sent to ${emp.personalEmail || emp.email} via Gmail SMTP.`);
-      fetchUserModules();
-    } catch (err) {
-      const msg =
-        err.code === 'ECONNABORTED'
-          ? 'Email request timed out waiting for the server. Please check email delivery status before retrying.'
-          : err.response?.data?.error || 'Failed to resend activation email.';
-      alert(msg);
-      fetchUserModules();
-    } finally {
-      setResendingEmpId(null);
-    }
-  };
-
   const handleAddEmployee = async (e) => {
     e.preventDefault();
     setEmpModalMsg({ type: '', text: '' });
@@ -504,8 +499,8 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       setEmpModalMsg({ type: 'error', text: 'Please fill out employee name and official email.' });
       return;
     }
-    if (!newEmpPersonalEmail) {
-      setEmpModalMsg({ type: 'error', text: 'Please enter the employee\'s personal email address to receive the activation link.' });
+    if (!newEmpPassword || newEmpPassword.length < 6) {
+      setEmpModalMsg({ type: 'error', text: 'Please set an initial login password (at least 6 characters).' });
       return;
     }
 
@@ -515,7 +510,8 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         name: newEmpName.trim(),
         username: newEmpUsername.trim() || newEmpName.trim().toLowerCase().replace(/\s+/g, '_'),
         email: newEmpEmail.trim().toLowerCase(),
-        personalEmail: newEmpPersonalEmail.trim().toLowerCase(),
+        personalEmail: (newEmpPersonalEmail || newEmpEmail).trim().toLowerCase(),
+        password: newEmpPassword,
         department: newEmpDept,
         position: newEmpPosition.trim() || (newEmpCategory === 'INTERN' ? 'Intern' : newEmpDept === 'IT' ? 'Software Engineer' : newEmpDept === 'HRD' ? 'HR Specialist' : newEmpDept === 'Finance' ? 'Finance Analyst' : 'Marketing Associate'),
         joiningDate: newEmpJoiningDate || new Date().toISOString().split('T')[0],
@@ -526,19 +522,12 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         internDetails: newEmpCategory === 'INTERN' ? { ...newEmpInternDetails, assignedDepartment: newEmpInternDetails.assignedDepartment || newEmpDept } : {},
         previousCompanies: newEmpCategory === 'EXPERIENCED' ? newEmpPrevCompanies : [],
         professionalReferences: newEmpCategory === 'EXPERIENCED' ? newEmpReferences : [],
-      }, { timeout: 35000 });
+      });
 
-      if (res.data?.warning) {
-        setEmpModalMsg({
-          type: 'warning',
-          text: res.data.warning,
-        });
-      } else {
-        setEmpModalMsg({
-          type: 'success',
-          text: res.data?.message || `Successfully created ${newEmpName} and sent activation email via Gmail SMTP.`,
-        });
-      }
+      setEmpModalMsg({
+        type: 'success',
+        text: res.data?.message || `Employee ${newEmpName} created and approved for portal login.`,
+      });
 
       setTimeout(() => {
         setShowAddEmpModal(false);
@@ -560,7 +549,8 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         setEmpModalMsg({ type: '', text: '' });
         fetchUserModules();
         fetchAttendanceLogs();
-      }, 1500);
+        fetchPendingAccessCount();
+      }, 1200);
     } catch (err) {
       setEmpModalMsg({ type: 'error', text: err.response?.data?.error || 'Failed to add employee.' });
     } finally {
@@ -570,13 +560,15 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
   const handleQuickToggleStatus = async (emp) => {
     const empId = emp.userId || emp.id;
-    const currentStatus = emp.accountStatus || 'Active';
-    const newStatus = currentStatus === 'Active' ? 'Deactivated' : 'Active';
+    const currentStatus = String(emp.accountStatus || 'Active').toLowerCase();
+    const isCurrentlyEnabled = currentStatus === 'active' || currentStatus === 'approved';
+    const newStatus = isCurrentlyEnabled ? 'Deactivated' : 'Approved';
     if (!window.confirm(`Are you sure you want to change account status for ${emp.name} to ${newStatus}?`)) return;
 
     try {
       await axios.patch(`${API_BASE_URL}/admin/employees/${empId}/status`, { status: newStatus });
       fetchUserModules();
+      fetchPendingAccessCount();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to update employee status.');
     }
@@ -720,6 +712,19 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
             <button
               type="button"
+              className={`sidebar-nav-item ${activeTab === 'accessRequests' ? 'active' : ''}`}
+              onClick={() => setActiveTab('accessRequests')}
+            >
+              <span className="nav-label">Employee Access Requests</span>
+              {pendingAccessCount > 0 && (
+                <span className="nav-badge orange" title={`${pendingAccessCount} pending employee registration request(s)`}>
+                  {pendingAccessCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               className={`sidebar-nav-item ${activeTab === 'attendance' ? 'active' : ''}`}
               onClick={() => setActiveTab('attendance')}
             >
@@ -840,6 +845,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
           <div className="topbar-left">
             <h1 className="topbar-page-title">
               {activeTab === 'dashboard' && 'Operations Dashboard'}
+              {activeTab === 'accessRequests' && 'Employee Access Requests'}
               {activeTab === 'attendance' && 'Employee Attendance & Activity Logs'}
               {activeTab === 'leaves' && 'Leave Management & Approvals'}
               {activeTab === 'performance' && 'Employee Monthly Performance Tracking'}
@@ -879,6 +885,23 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         ---------------------------------------------------- */}
         {activeTab === 'dashboard' && (
           <div className="formal-view-container">
+            {pendingAccessCount > 0 && (
+              <div className="ar-notification-banner">
+                <div>
+                  <strong>{pendingAccessCount} Pending Employee Access Request{pendingAccessCount > 1 ? 's' : ''}</strong>
+                  <span>New employee registration{pendingAccessCount > 1 ? 's are' : ' is'} awaiting your approval to access the Employee Portal.</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ width: 'auto', padding: '8px 16px', fontSize: '13px' }}
+                  onClick={() => setActiveTab('accessRequests')}
+                >
+                  Review Access Requests
+                </button>
+              </div>
+            )}
+
             {/* Bento Banner */}
             <div className="bento-banner">
               <div>
@@ -1263,6 +1286,19 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         )}
 
         {/* ---------------------------------------------------
+            VIEW A2: EMPLOYEE ACCESS REQUESTS VIEW
+        ---------------------------------------------------- */}
+        {activeTab === 'accessRequests' && (
+          <AdminAccessRequestsPanel
+            onRequestsChanged={(sum) => {
+              if (sum && typeof sum.pendingRequests === 'number') {
+                setPendingAccessCount(sum.pendingRequests);
+              }
+            }}
+          />
+        )}
+
+        {/* ---------------------------------------------------
             VIEW B: ATTENDANCE LOGS VIEW
         ---------------------------------------------------- */}
         {activeTab === 'attendance' && (
@@ -1521,23 +1557,12 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                                     </button>
                                     <button
                                       type="button"
-                                      className={`btn-tbl-sm ${statusLabel === 'Deactivated' ? 'activate' : 'danger'}`}
+                                      className={`btn-tbl-sm ${['Deactivated', 'Rejected', 'Pending Approval', 'Pending Activation'].includes(statusLabel) ? 'activate' : 'danger'}`}
                                       onClick={() => handleQuickToggleStatus(m)}
-                                      title={statusLabel === 'Deactivated' ? 'Reactivate account' : 'Deactivate account'}
+                                      title={['Deactivated', 'Rejected', 'Pending Approval', 'Pending Activation'].includes(statusLabel) ? 'Approve & activate account' : 'Deactivate account'}
                                     >
-                                      {statusLabel === 'Deactivated' ? 'Activate' : 'Deactivate'}
+                                      {['Deactivated', 'Rejected', 'Pending Approval', 'Pending Activation'].includes(statusLabel) ? 'Approve / Activate' : 'Deactivate'}
                                     </button>
-                                    {(statusLabel === 'Pending Activation' || m.onboardingEmailStatus !== 'Activated') && (
-                                      <button
-                                        type="button"
-                                        className="btn-tbl-sm"
-                                        onClick={() => handleQuickResendActivation(m)}
-                                        disabled={resendingEmpId === (m.userId || m.id)}
-                                        title="Resend activation email via Gmail SMTP"
-                                      >
-                                        {resendingEmpId === (m.userId || m.id) ? 'Sending...' : 'Resend Mail'}
-                                      </button>
-                                    )}
                                     <button
                                       type="button"
                                       className="btn-tbl-sm delete"
@@ -2077,24 +2102,34 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                 </div>
               </div>
 
-              <div className="form-group">
-                <label>Personal Email Address (for Activation Email) <span className="required-star">*</span></label>
-                <input
-                  type="email"
-                  required
-                  value={newEmpPersonalEmail}
-                  onChange={(e) => setNewEmpPersonalEmail(e.target.value)}
-                  placeholder="e.g. employee.personal@gmail.com"
-                />
-                <small style={{ color: '#64748B', fontSize: '12px', marginTop: '4px', display: 'block' }}>
-                  Gmail SMTP will deliver the welcome email and account activation link to this address.
-                </small>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Initial Login Password <span className="required-star">*</span></label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newEmpPassword}
+                    onChange={(e) => setNewEmpPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Personal Email Address (Optional)</label>
+                  <input
+                    type="email"
+                    value={newEmpPersonalEmail}
+                    onChange={(e) => setNewEmpPersonalEmail(e.target.value)}
+                    placeholder="e.g. employee.personal@gmail.com"
+                  />
+                </div>
               </div>
 
-              <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '12px 14px', marginBottom: '16px' }}>
-                <span style={{ fontSize: '12px', fontWeight: '700', color: '#0F172A', display: 'block', marginBottom: '4px' }}>Automated Account Activation</span>
-                <span style={{ fontSize: '12px', color: '#475569', lineHeight: '1.4', display: 'block' }}>
-                  A secure, single-use activation link will be automatically generated and sent to the employee's personal email via Gmail SMTP. The employee will create their own secure password during activation.
+              <div style={{ backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '6px', padding: '12px 14px', marginBottom: '16px' }}>
+                <span style={{ fontSize: '12px', fontWeight: '700', color: '#166534', display: 'block', marginBottom: '4px' }}>Direct Admin Approval</span>
+                <span style={{ fontSize: '12px', color: '#15803D', lineHeight: '1.4', display: 'block' }}>
+                  Employees created by an Administrator are immediately marked as Approved and can sign in right away using their email/username and initial password.
                 </span>
               </div>
 

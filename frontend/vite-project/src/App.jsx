@@ -4,7 +4,6 @@ import AdminDashboard from './components/AdminDashboard';
 import UserDashboard from './components/UserDashboard';
 import LandingPage from './components/LandingPage';
 import AuthModal from './components/AuthModal';
-import AccountActivationModal from './components/AccountActivationModal';
 import { API_BASE_URL } from './config';
 import {
   ADMIN_TAB_PATHS,
@@ -86,12 +85,6 @@ export default function App() {
   const [authModalPortal, setAuthModalPortal] = useState('user');
   const [adminOnly, setAdminOnly] = useState(false);
   const [initialRegisterMode, setInitialRegisterMode] = useState(false);
-  const [activationToken, setActivationToken] = useState(() => {
-    const path = normalizePathname(window.location.pathname);
-    if (path === '/reset-password') return '';
-    const params = new URLSearchParams(window.location.search);
-    return params.get('activate') || params.get('token') || '';
-  });
   const [resetToken, setResetToken] = useState(() => {
     const path = normalizePathname(window.location.pathname);
     const params = new URLSearchParams(window.location.search);
@@ -107,10 +100,8 @@ export default function App() {
       const normalized = normalizePathname(nextPath);
       const params = new URLSearchParams(window.location.search);
       if (normalized === '/reset-password') {
-        setActivationToken('');
         setResetToken(params.get('token') || '');
       } else {
-        setActivationToken(params.get('activate') || params.get('token') || '');
         setResetToken(params.get('resetToken') || '');
       }
     };
@@ -158,7 +149,7 @@ export default function App() {
 
   // Enforce route guards, protected route redirects & login modal prompts
   useEffect(() => {
-    if (restoringSession || activationToken || resetToken) return;
+    if (restoringSession || resetToken) return;
 
     if (!currentUser) {
       if (route.kind === 'admin' || route.kind === 'employee') {
@@ -187,12 +178,7 @@ export default function App() {
         navigateTo('/employee/assigned-tasks', { replace: true });
       }
     }
-  }, [restoringSession, currentUser, route.kind, route.path, activationToken]);
-
-  const handleCloseActivation = () => {
-    setActivationToken('');
-    navigateTo('/', { replace: true });
-  };
+  }, [restoringSession, currentUser, route.kind, route.path, resetToken]);
 
   const handleCloseReset = () => {
     setResetToken('');
@@ -236,24 +222,6 @@ export default function App() {
     navigateTo(user?.role === 'admin' ? '/admin/dashboard' : '/employee/assigned-tasks', { replace: true });
   };
 
-  const handleActivationLoginSuccess = (user) => {
-    setActivationToken('');
-    applyAuthenticatedUser(user);
-  };
-
-  const handleActivationRedirectToLogin = () => {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-    sessionStorage.removeItem(INTENDED_ROUTE_KEY);
-    delete axios.defaults.headers.common['Authorization'];
-    setCurrentUser(null);
-    setActivationToken('');
-    setAuthModalPortal('user');
-    setAdminOnly(false);
-    setInitialRegisterMode(false);
-    setIsAuthModalOpen(true);
-    navigateTo('/login', { replace: true });
-  };
-
   const handleOpenAuth = (portal = 'user', isOnlyAdmin = false, isRegister = false) => {
     const isAdm = isOnlyAdmin || portal === 'admin';
     setAuthModalPortal(isAdm ? 'admin' : portal);
@@ -294,20 +262,6 @@ export default function App() {
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F8FAFC', color: '#242052', fontWeight: '600' }}>
         Restoring secure session...
       </div>
-    );
-  }
-
-  if (activationToken) {
-    return (
-      <>
-        <LandingPage onOpenAuth={handleOpenAuth} />
-        <AccountActivationModal
-          token={activationToken}
-          onClose={handleCloseActivation}
-          onSuccessLogin={handleActivationLoginSuccess}
-          onRedirectToLogin={handleActivationRedirectToLogin}
-        />
-      </>
     );
   }
 

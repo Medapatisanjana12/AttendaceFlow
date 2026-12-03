@@ -83,6 +83,8 @@ export default function AuthModal({
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [department, setDepartment] = useState('IT');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -223,16 +225,22 @@ export default function AuthModal({
 
     try {
       if (!adminOnly && isRegisterMode && loginPortal === 'user') {
-        await axios.post(`${API_BASE_URL}/register`, {
+        const res = await axios.post(`${API_BASE_URL}/register`, {
           name,
           username,
           email,
+          contactNumber: phoneNumber,
+          department,
           password,
         });
-        setSuccessMsg('Account created successfully! Please sign in with your email or username.');
+        setSuccessMsg(
+          res.data?.message ||
+            'Your registration has been submitted successfully. Your account is awaiting admin approval. You will be able to access the portal once your account has been approved.'
+        );
         setIsRegisterMode(false);
         setPassword('');
         setUsername('');
+        setPhoneNumber('');
       } else {
         const targetPortal = adminOnly ? 'admin' : loginPortal;
         const res = await axios.post(`${API_BASE_URL}/login`, {
@@ -708,15 +716,43 @@ export default function AuthModal({
                       required
                     />
                   </div>
+
+                  <div className="input-group">
+                    <label>Phone Number</label>
+                    <input
+                      type="tel"
+                      placeholder="e.g. +91 98765 43210"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="input-group">
+                    <label>Department</label>
+                    <select
+                      className="formal-select"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                    >
+                      <option value="IT">IT (Information Technology)</option>
+                      <option value="HRD">HRD (Human Resource Development)</option>
+                      <option value="Finance">Finance</option>
+                      <option value="Marketing">Marketing</option>
+                    </select>
+                  </div>
                 </>
               )}
 
               <div className="input-group">
-                <label>{adminOnly ? 'Admin Email' : 'Work Email or Username'}</label>
+                <label>{adminOnly ? 'Admin Email' : isRegisterMode ? 'Email Address' : 'Work Email or Username'}</label>
                 <input
-                  type={adminOnly ? 'email' : 'text'}
+                  type={adminOnly || isRegisterMode ? 'email' : 'text'}
                   placeholder={
-                    adminOnly ? 'admin@company.com' : 'alex.rivera or alex@company.com'
+                    adminOnly
+                      ? 'admin@company.com'
+                      : isRegisterMode
+                      ? 'alex@company.com'
+                      : 'alex.rivera or alex@company.com'
                   }
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}

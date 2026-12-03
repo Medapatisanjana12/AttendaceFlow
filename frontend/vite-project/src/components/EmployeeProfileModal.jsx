@@ -49,37 +49,6 @@ export default function EmployeeProfileModal({
   // Credential & Status Actions
   const [actionMsg, setActionMsg] = useState({ type: '', text: '' });
   const [statusUpdating, setStatusUpdating] = useState(false);
-  const [resendingEmail, setResendingEmail] = useState(false);
-
-  const handleResendActivationEmail = async () => {
-    if ((!employee?.userId && !employee?.id) || resendingEmail) return;
-    const empId = employee.userId || employee.id;
-    try {
-      setResendingEmail(true);
-      setActionMsg({ type: '', text: '' });
-      const res = await axios.post(
-        `${API_BASE_URL}/admin/employees/${empId}/resend-activation`,
-        {},
-        { timeout: 35000 }
-      );
-      setActionMsg({
-        type: 'success',
-        text: res.data?.message || 'Activation email successfully re-sent via Gmail SMTP!',
-      });
-      if (onEmployeeUpdated) onEmployeeUpdated();
-    } catch (err) {
-      setActionMsg({
-        type: 'error',
-        text:
-          err.code === 'ECONNABORTED'
-            ? 'Email request timed out waiting for the server. Check delivery status before retrying.'
-            : err.response?.data?.error || 'Failed to resend activation email.',
-      });
-      if (onEmployeeUpdated) onEmployeeUpdated();
-    } finally {
-      setResendingEmail(false);
-    }
-  };
 
   useEffect(() => {
     if (isOpen && employee) {
@@ -363,8 +332,9 @@ export default function EmployeeProfileModal({
 
   // Toggle Account Status
   const handleToggleStatus = async () => {
-    const currentStatus = employee.accountStatus || 'Active';
-    const newStatus = currentStatus === 'Active' ? 'Deactivated' : 'Active';
+    const currentStatus = String(employee.accountStatus || 'Active').toLowerCase();
+    const isEnabled = currentStatus === 'active' || currentStatus === 'approved';
+    const newStatus = isEnabled ? 'Deactivated' : 'Approved';
     if (!window.confirm(`Are you sure you want to change account status to ${newStatus}?`)) return;
 
     try {
@@ -901,39 +871,45 @@ export default function EmployeeProfileModal({
             </div>
           )}
 
-          {/* Account Activation & Access Management preserved for both Intern and Experienced on Employment/Internship tab */}
+          {/* Account Approval & Access Management preserved for both Intern and Experienced on Employment/Internship tab */}
           {activeTab === 'employment' && (
             <div className="emp-tab-pane" style={{ marginTop: '14px' }}>
               <div className="account-actions-card">
                 <div className="account-actions-header">
                   <div>
-                    <h4>Account Activation & Email Delivery</h4>
-                    <p>Track transactional onboarding email status and resend activation links to personal email.</p>
+                    <h4>Account Approval & Access Management</h4>
+                    <p>Manage employee portal login approval and access status.</p>
                   </div>
                 </div>
 
                 <div style={{ padding: '14px 18px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', margin: '12px 0' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '13px' }}>
                     <div>
-                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Recipient Personal Email:</span>
-                      <span style={{ color: '#0F172A', fontWeight: '600' }}>{employee.personalEmail || employee.email}</span>
+                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Account Status:</span>
+                      <span style={{ color: '#0F172A', fontWeight: '700' }}>{employee.accountStatus || 'Approved'}</span>
                     </div>
                     <div>
-                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Email Delivery Status:</span>
-                      <span className={`email-delivery-badge ${(employee.onboardingEmailStatus || 'Not Sent').toLowerCase()}`}>
-                        {employee.onboardingEmailStatus || 'Not Sent'}
+                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Registered Email:</span>
+                      <span style={{ color: '#0F172A', fontWeight: '600' }}>{employee.email}</span>
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Registration Date:</span>
+                      <span style={{ color: '#0F172A' }}>
+                        {employee.registrationDate
+                          ? new Date(employee.registrationDate).toLocaleString()
+                          : employee.joiningDate || '—'}
                       </span>
                     </div>
                     <div>
-                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Delivery Provider:</span>
-                      <span style={{ color: '#0F172A' }}>Gmail SMTP (Nodemailer)</span>
-                    </div>
-                    <div>
-                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>Last Dispatched:</span>
+                      <span style={{ color: '#64748B', fontWeight: '600', display: 'block' }}>
+                        {employee.rejectedAt ? 'Rejected By / At:' : 'Approved By / At:'}
+                      </span>
                       <span style={{ color: '#0F172A' }}>
-                        {employee.onboardingEmailSentAt
-                          ? new Date(employee.onboardingEmailSentAt).toLocaleString()
-                          : 'Pending send'}
+                        {employee.rejectedAt
+                          ? `${employee.rejectedBy || 'Admin'} (${new Date(employee.rejectedAt).toLocaleDateString()})`
+                          : employee.approvedAt
+                          ? `${employee.approvedBy || 'Admin'} (${new Date(employee.approvedAt).toLocaleDateString()})`
+                          : 'Legacy Active Account'}
                       </span>
                     </div>
                   </div>
@@ -942,23 +918,14 @@ export default function EmployeeProfileModal({
                 <div className="account-actions-buttons" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="btn-primary"
-                    onClick={handleResendActivationEmail}
-                    disabled={resendingEmail}
-                    style={{ padding: '8px 18px', fontSize: '13px', width: 'auto' }}
-                  >
-                    {resendingEmail ? 'Sending Activation Mail...' : 'Resend Activation Email'}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-toggle-account ${employee.accountStatus === 'Deactivated' ? 'btn-activate' : 'btn-deactivate'}`}
+                    className={`btn-toggle-account ${['Deactivated', 'Rejected', 'Pending Approval', 'Pending Activation'].includes(employee.accountStatus) ? 'btn-activate' : 'btn-deactivate'}`}
                     onClick={handleToggleStatus}
                     disabled={statusUpdating}
                   >
                     {statusUpdating
                       ? 'Updating...'
-                      : employee.accountStatus === 'Deactivated'
-                      ? 'Reactivate Account'
+                      : ['Deactivated', 'Rejected', 'Pending Approval', 'Pending Activation'].includes(employee.accountStatus)
+                      ? 'Approve / Activate Account'
                       : 'Deactivate Account'}
                   </button>
                 </div>

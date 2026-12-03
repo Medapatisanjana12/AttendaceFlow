@@ -29,6 +29,7 @@ if (fs.existsSync(envPath)) {
   }
 }
 
+const Sentry = require('./instrument');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -52,13 +53,16 @@ const {
   findUserByEmail,
   findUserByNameOrEmail,
   findUserById,
-  findUserByActivationToken,
-  consumeActivationTokenAndActivate,
   findUserByExactIdentifier,
   createPasswordResetTokenAtomic,
   verifyPasswordResetToken,
   consumePasswordResetTokenAndUpdatePassword,
+  normalizeAccountStatus,
+  getUserAuthState,
   getUserTokenVersion,
+  getEmployeeAccessRequests,
+  approveEmployeeAccess,
+  rejectEmployeeAccess,
   updateUser,
   deleteUserAndRelatedRecords,
   registerUser,
@@ -451,17 +455,58 @@ function clearCachedTokenVersion(userId) {
   if (userId) tokenVersionCache.delete(String(userId));
 }
 
-async function resolveCurrentTokenVersion(userId) {
+async function resolveUserAuthState(userId) {
   const key = String(userId || '').trim();
   if (!key) return null;
   const cached = tokenVersionCache.get(key);
   const ttlMs = IS_SERVERLESS_CACHE ? 1000 : 5000;
-  if (cached && Date.now() - cached.fetchedAt < ttlMs) {
-    return cached.version;
+  if (cached && Date.now() - cached.fetchedAt < ttlMs && cached.state) {
+    return cached.state;
   }
-  const version = await getUserTokenVersion(key);
-  tokenVersionCache.set(key, { version, fetchedAt: Date.now() });
-  return version;
+  const state = await getUserAuthState(key);
+  tokenVersionCache.set(key, { state, fetchedAt: Date.now() });
+  return state;
+}
+
+function invalidateAuthStateCache(userId) {
+  if (userId) {
+    tokenVersionCache.delete(String(userId).trim());
+  }
+}
+
+function validateApprovedAccountState(authState, tokenVersionClaim) {
+  if (!authState) {
+    return { ok: false, status: 401, error: 'Account no longer exists. Please log in again.' };
+  }
+  if (authState.normalizedStatus === 'pending') {
+    return { ok: false, status: 403, error: 'Your account is awaiting admin approval.' };
+  }
+  if (authState.normalizedStatus === 'rejected') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Your registration request has been rejected. Please contact the administrator.',
+    };
+  }
+  if (authState.normalizedStatus === 'deactivated') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Your account has been deactivated. Please contact your company administrator.',
+    };
+  }
+  if (authState.normalizedStatus !== 'approved') {
+    return { ok: false, status: 403, error: 'Your account is not approved for portal access.' };
+  }
+  const tokenTv = Number(tokenVersionClaim) || 1;
+  if (tokenTv < (Number(authState.tokenVersion) || 1)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Your session has expired. Please sign in again.',
+    };
+  }
+  return { ok: true };
 }
 
 function signAuthToken(user) {
@@ -496,18 +541,10 @@ async function authenticateToken(req, res, next) {
   }
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const currentTv = await resolveCurrentTokenVersion(decoded.id);
-    if (currentTv === null) {
-      return res.status(401).json({ error: 'Account no longer exists. Please log in again.' });
-    }
-    if (currentTv < 0) {
-      return res.status(403).json({ error: 'Your account has been deactivated.' });
-    }
-    const tokenTv = Number(decoded.tv) || 1;
-    if (tokenTv < currentTv) {
-      return res.status(401).json({
-        error: 'Your session has expired because your password was reset. Please sign in again.',
-      });
+    const authState = await resolveUserAuthState(decoded.id);
+    const check = validateApprovedAccountState(authState, decoded.tv);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
     req.user = decoded;
     next();
@@ -528,18 +565,10 @@ async function requireAdmin(req, res, next) {
         error: 'Access denied: Administrative privileges are required for this resource. Department users cannot access confidential HRD or company department controls.',
       });
     }
-    const currentTv = await resolveCurrentTokenVersion(decoded.id);
-    if (currentTv === null) {
-      return res.status(401).json({ error: 'Account no longer exists. Please log in again.' });
-    }
-    if (currentTv < 0) {
-      return res.status(403).json({ error: 'Your account has been deactivated.' });
-    }
-    const tokenTv = Number(decoded.tv) || 1;
-    if (tokenTv < currentTv) {
-      return res.status(401).json({
-        error: 'Your session has expired because your password was reset. Please sign in again.',
-      });
+    const authState = await resolveUserAuthState(decoded.id);
+    const check = validateApprovedAccountState(authState, decoded.tv);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error });
     }
     req.user = decoded;
     next();
@@ -595,7 +624,7 @@ io.on('connection', (socket) => {
     console.log('Client disconnected:', socket.id);
   });
 });
-app.patch('/api/tasks/:id', async (req, res) => {
+app.patch('/api/tasks/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const { status, userNote, proofAttachment, adminFeedback, deadline, adminChecked } = req.body;
@@ -672,7 +701,7 @@ app.patch('/api/tasks/:id', async (req, res) => {
   }
 });
 
-app.post('/api/upload', async (req, res) => {
+app.post('/api/upload', authenticateToken, async (req, res) => {
   try {
     const { fileName, fileData } = req.body;
     if (!fileName || !fileData) {
@@ -737,16 +766,102 @@ app.get('/uploads/:fileName', async (req, res) => {
 
 // --- AUTH ROUTES ---
 
+const inFlightSelfRegistrations = new Set();
+
 app.post('/api/register', async (req, res) => {
+  let lockEmail = '';
   try {
-    const { name, username, email, password, department } = req.body;
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: 'Name, email, and password are required' });
+    const {
+      name,
+      username,
+      email,
+      password,
+      department,
+      contactNumber,
+      phoneNumber,
+    } = req.body;
+
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPassword = String(password || '');
+    const cleanPhone = String(contactNumber || phoneNumber || '').trim();
+    const cleanDepartment = String(department || 'IT').trim() || 'IT';
+
+    if (!cleanName || cleanName.length < 2) {
+      return res.status(400).json({ error: 'Full name is required (at least 2 characters).' });
     }
-    const user = await registerUser({ name, username, email, password, role: 'user', department: department || 'IT' });
-    res.status(201).json(user);
+    if (!cleanEmail || !isValidEmailFormat(cleanEmail)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    if (!cleanPassword || cleanPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+    if (cleanPhone && !/^[+\d\s().-]{7,20}$/.test(cleanPhone)) {
+      return res.status(400).json({ error: 'Please provide a valid phone number.' });
+    }
+
+    lockEmail = cleanEmail;
+    if (inFlightSelfRegistrations.has(lockEmail)) {
+      return res.status(409).json({
+        error: 'A registration request for this email is already being submitted. Please wait a moment.',
+      });
+    }
+    inFlightSelfRegistrations.add(lockEmail);
+
+    const registrationDate = new Date().toISOString();
+    const user = await registerUser({
+      name: cleanName,
+      username,
+      email: cleanEmail,
+      password: cleanPassword,
+      role: 'user', // Always force non-admin employee role
+      department: cleanDepartment,
+      contactNumber: cleanPhone,
+      personalEmail: cleanEmail,
+      accountStatus: 'Pending Approval',
+      mustChangePassword: false,
+      tempPasswordExpiresAt: '',
+      activationToken: '',
+      onboardingEmailStatus: 'Not Required',
+      onboardingEmailSentAt: '',
+      brevoMessageId: '',
+      registrationDate,
+    });
+
+    await addDocumentAuditLog({
+      employeeId: user.id,
+      action: 'ACCESS_REQUEST_SUBMITTED',
+      performedBy: cleanName,
+      performedRole: 'user',
+      details: `Self-registration submitted for ${cleanName} (${cleanEmail}, dept=${cleanDepartment}). Account status set to Pending Approval.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    io.to('admins').emit('access_requests_updated');
+    io.to('admins').emit('user_modules_updated');
+
+    res.status(201).json({
+      success: true,
+      message:
+        'Your registration has been submitted successfully. Your account is awaiting admin approval. You will be able to access the portal once your account has been approved.',
+      user: {
+        id: user.id,
+        employeeCode: `EMP-${user.id}`,
+        name: user.name,
+        username: user.username,
+        email: user.email,
+        phoneNumber: user.contactNumber || '',
+        department: user.department,
+        accountStatus: user.accountStatus,
+        registrationDate: user.registrationDate,
+      },
+    });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Registration failed' });
+  } finally {
+    if (lockEmail) {
+      inFlightSelfRegistrations.delete(lockEmail);
+    }
   }
 });
 
@@ -759,21 +874,9 @@ app.post('/api/login', async (req, res) => {
     }
 
     const cleanIdentifier = String(identifier).trim().toLowerCase();
-    const user = await findUserByNameOrEmail(cleanIdentifier);
+    const user = (await findUserByExactIdentifier(cleanIdentifier)) || (await findUserByNameOrEmail(cleanIdentifier));
     if (!user) {
       return res.status(401).json({ error: 'Invalid email/username or password' });
-    }
-
-    // Check if account has been deactivated or is pending email activation
-    if (user.accountStatus && user.accountStatus === 'Deactivated') {
-      return res.status(403).json({
-        error: 'Your account has been deactivated. Please contact your company administrator.',
-      });
-    }
-    if (user.accountStatus === 'Pending Activation') {
-      return res.status(403).json({
-        error: 'Your account is pending activation. Please open the activation link sent to your personal email to set your password first.',
-      });
     }
 
     const isMatch = await bcrypt.compare(String(password), user.passwordHash);
@@ -781,16 +884,24 @@ app.post('/api/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email/username or password' });
     }
 
-    // Check temporary password expiration if password hasn't been changed yet
-    const mustChangePassword = Boolean(user.mustChangePassword);
-    if (mustChangePassword && user.tempPasswordExpiresAt) {
-      const expiresAt = new Date(user.tempPasswordExpiresAt).getTime();
-      if (Date.now() > expiresAt) {
-        return res.status(401).json({
-          error: 'Your temporary onboarding password has expired. Please contact your administrator to resend your credentials.',
-          expired: true,
-        });
-      }
+    const normalizedStatus = normalizeAccountStatus(user.accountStatus);
+    if (normalizedStatus === 'deactivated') {
+      return res.status(403).json({
+        error: 'Your account has been deactivated. Please contact your company administrator.',
+        accountStatus: user.accountStatus,
+      });
+    }
+    if (normalizedStatus === 'rejected') {
+      return res.status(403).json({
+        error: 'Your registration request has been rejected. Please contact the administrator.',
+        accountStatus: user.accountStatus,
+      });
+    }
+    if (normalizedStatus === 'pending') {
+      return res.status(403).json({
+        error: 'Your account is awaiting admin approval.',
+        accountStatus: user.accountStatus,
+      });
     }
 
     const token = signAuthToken(user);
@@ -804,8 +915,8 @@ app.post('/api/login', async (req, res) => {
       role: user.role,
       department: user.department || 'IT',
       personalEmail: user.personalEmail || user.email,
-      accountStatus: user.accountStatus || 'Active',
-      mustChangePassword,
+      accountStatus: user.accountStatus || 'Approved',
+      mustChangePassword: false,
       token,
     });
   } catch (err) {
@@ -821,8 +932,15 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
     if (!user) {
       return res.status(401).json({ error: 'Account no longer exists.' });
     }
-    if (user.accountStatus === 'Deactivated') {
+    const normalizedStatus = normalizeAccountStatus(user.accountStatus);
+    if (normalizedStatus === 'deactivated') {
       return res.status(403).json({ error: 'Your account has been deactivated.' });
+    }
+    if (normalizedStatus === 'pending') {
+      return res.status(403).json({ error: 'Your account is awaiting admin approval.' });
+    }
+    if (normalizedStatus === 'rejected') {
+      return res.status(403).json({ error: 'Your registration request has been rejected. Please contact the administrator.' });
     }
 
     res.json({
@@ -835,8 +953,8 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
       department: user.department || 'IT',
       position: user.position || '',
       personalEmail: user.personalEmail || user.email,
-      accountStatus: user.accountStatus || 'Active',
-      mustChangePassword: Boolean(user.mustChangePassword),
+      accountStatus: user.accountStatus || 'Approved',
+      mustChangePassword: false,
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to verify authentication session.' });
@@ -852,139 +970,7 @@ function getTokenFingerprint(rawOrHash, { isHashed = false } = {}) {
   return digest.slice(0, 8);
 }
 
-const inFlightAccountActivations = new Set();
-
-// GET /api/auth/verify-activation-token
-app.get('/api/auth/verify-activation-token', async (req, res) => {
-  try {
-    const rawParam = req.query.token ?? req.query.activationToken;
-    const rawToken = Array.isArray(rawParam) ? rawParam[0] : rawParam;
-    const cleanToken = String(rawToken || '').trim();
-    if (!cleanToken) {
-      console.warn('[Activation] Verify failed: missing activation token query parameter.');
-      return res.status(400).json({ valid: false, error: 'Activation token is required.' });
-    }
-
-    const fp = getTokenFingerprint(cleanToken);
-    const user = await findUserByActivationToken(cleanToken);
-    if (!user) {
-      console.warn(`[Activation] Verify miss: token fp=${fp} did not match any pending activation record.`);
-      return res.status(404).json({ valid: false, error: 'Invalid or expired activation link.' });
-    }
-
-    if (user.accountStatus === 'Deactivated') {
-      console.warn(`[Activation] Verify rejected: employee ${user.id} (${user.email}) is Deactivated (fp=${fp}).`);
-      return res.status(403).json({ valid: false, error: 'This employee account has been deactivated.' });
-    }
-
-    if (user.tempPasswordExpiresAt) {
-      const expiresAt = Date.parse(user.tempPasswordExpiresAt);
-      if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
-        console.warn(`[Activation] Verify expired: employee ${user.id} (${user.email}), fp=${fp}, expiresAt=${user.tempPasswordExpiresAt}`);
-        return res.status(400).json({
-          valid: false,
-          error: 'This activation link has expired. Please contact your company administrator to resend your onboarding email.',
-        });
-      }
-    }
-
-    console.log(`[Activation] Verify succeeded: employee ${user.id} (${user.email}), fp=${fp}, expiresAt=${user.tempPasswordExpiresAt || 'none'}`);
-    res.json({
-      valid: true,
-      employee: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        username: user.username,
-        personalEmail: user.personalEmail || user.email,
-      },
-    });
-  } catch (err) {
-    console.error('[Activation] Error verifying activation token:', err.message);
-    res.status(500).json({ valid: false, error: 'Failed to verify activation token' });
-  }
-});
-
-// POST /api/auth/activate-account
-app.post('/api/auth/activate-account', async (req, res) => {
-  const { token, newPassword, confirmPassword } = req.body;
-  const cleanToken = String(token || '').trim();
-  const fp = getTokenFingerprint(cleanToken);
-
-  if (!cleanToken) {
-    return res.status(400).json({ error: 'Activation token is required.' });
-  }
-  if (!newPassword || newPassword.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
-  }
-  if (confirmPassword && newPassword !== confirmPassword) {
-    return res.status(400).json({ error: 'New password and confirmation do not match.' });
-  }
-
-  if (inFlightAccountActivations.has(fp)) {
-    return res.status(409).json({ error: 'Account activation is already being processed. Please wait a moment.' });
-  }
-  inFlightAccountActivations.add(fp);
-
-  try {
-    const newHash = await bcrypt.hash(newPassword, 10);
-    const result = await consumeActivationTokenAndActivate({
-      rawToken: cleanToken,
-      passwordHash: newHash,
-    });
-
-    if (result.status === 'not_found') {
-      console.warn(`[Activation] Activation failed: invalid or already used token fp=${fp}`);
-      return res.status(404).json({ error: 'Invalid or expired activation link.' });
-    }
-    if (result.status === 'deactivated') {
-      console.warn(`[Activation] Activation blocked: deactivated employee ${result.user?.id} (fp=${fp})`);
-      return res.status(403).json({ error: 'Account has been deactivated. Please contact administrator.' });
-    }
-    if (result.status === 'expired') {
-      console.warn(`[Activation] Activation expired: employee ${result.user?.id} (fp=${fp}, expiresAt=${result.user?.tempPasswordExpiresAt})`);
-      return res.status(400).json({
-        error: 'This activation link has expired. Please contact your administrator to resend your onboarding email.',
-      });
-    }
-
-    const updatedUser = result.user;
-    console.log(`[Activation] Account activated & token invalidated: employee ${updatedUser.id} (${updatedUser.email}, fp=${fp})`);
-
-    await addDocumentAuditLog({
-      employeeId: updatedUser.id,
-      action: 'ACCOUNT_ACTIVATED',
-      performedBy: updatedUser.name,
-      performedRole: updatedUser.role || 'user',
-      details: 'User successfully activated account and created permanent password via secure activation link.',
-      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
-    });
-
-    const authToken = signAuthToken(updatedUser);
-
-    res.json({
-      success: true,
-      message: 'Account activated successfully! You may now log in with your credentials.',
-      user: {
-        id: updatedUser.id,
-        employeeCode: `EMP-${updatedUser.id}`,
-        name: updatedUser.name,
-        username: updatedUser.username,
-        email: updatedUser.email,
-        role: updatedUser.role,
-        department: updatedUser.department || 'IT',
-        accountStatus: 'Active',
-        mustChangePassword: false,
-        token: authToken,
-      },
-    });
-  } catch (err) {
-    console.error(`[Activation] Activation error (fp=${fp}):`, err.message);
-    res.status(500).json({ error: err.message || 'Failed to activate account' });
-  } finally {
-    inFlightAccountActivations.delete(fp);
-  }
-});
+// Legacy email-based activation endpoints removed in favor of Admin Approval-Based Registration.
 
 app.post('/api/auth/first-login-change-password', async (req, res) => {
   try {
@@ -1148,7 +1134,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       'If that email address is registered with an active account, password reset instructions have been sent.';
 
     const user = await findUserByExactIdentifier(cleanEmail);
-    if (!user || user.accountStatus === 'Deactivated' || user.accountStatus === 'Pending Activation') {
+    if (!user || normalizeAccountStatus(user.accountStatus) !== 'approved') {
       return res.json({ success: true, message: genericSuccessMessage });
     }
 
@@ -1356,7 +1342,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
-app.patch('/api/admin/credentials', async (req, res) => {
+app.patch('/api/admin/credentials', requireAdmin, async (req, res) => {
   try {
     const { currentEmail, name, newEmail, currentPassword, newPassword } = req.body;
     if (!currentEmail || !currentPassword) {
@@ -1377,7 +1363,7 @@ app.patch('/api/admin/credentials', async (req, res) => {
   }
 });
 
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireAdmin, async (req, res) => {
   try {
     const users = await getAllUsers();
     res.json(users);
@@ -1386,7 +1372,7 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
-app.get('/api/admin/user-modules', async (req, res) => {
+app.get('/api/admin/user-modules', requireAdmin, async (req, res) => {
   try {
     const modules = await getUserProgressModules();
     res.json(modules);
@@ -1395,7 +1381,7 @@ app.get('/api/admin/user-modules', async (req, res) => {
   }
 });
 
-app.get('/api/admin/attendance', async (req, res) => {
+app.get('/api/admin/attendance', requireAdmin, async (req, res) => {
   try {
     const logs = await getAttendanceLogs();
     res.json(logs);
@@ -2253,7 +2239,7 @@ app.get('/api/admin/performance/employees/:employeeId', requireAdmin, async (req
 
 const inFlightEmployeeCreates = new Set();
 
-app.post('/api/admin/employees', async (req, res) => {
+app.post('/api/admin/employees', requireAdmin, async (req, res) => {
   let createLockKey = '';
   try {
     const {
@@ -2261,6 +2247,7 @@ app.post('/api/admin/employees', async (req, res) => {
       username,
       email,
       personalEmail,
+      password,
       department,
       position,
       joiningDate,
@@ -2280,18 +2267,18 @@ app.post('/api/admin/employees', async (req, res) => {
     if (!email || !email.trim()) {
       return res.status(400).json({ error: 'Official company email is required.' });
     }
-    if (!personalEmail || !personalEmail.trim()) {
-      return res.status(400).json({ error: 'Personal email address is required to receive the account activation email.' });
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Initial login password (minimum 6 characters) is required.' });
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const cleanOfficialEmail = email.trim().toLowerCase();
-    const cleanPersonalEmail = personalEmail.trim().toLowerCase();
+    const cleanPersonalEmail = (personalEmail || cleanOfficialEmail).trim().toLowerCase();
 
     if (!emailRegex.test(cleanOfficialEmail)) {
       return res.status(400).json({ error: 'Please enter a valid official email address.' });
     }
-    if (!emailRegex.test(cleanPersonalEmail)) {
+    if (personalEmail && !emailRegex.test(cleanPersonalEmail)) {
       return res.status(400).json({ error: 'Please enter a valid personal email address.' });
     }
 
@@ -2332,50 +2319,43 @@ app.post('/api/admin/employees', async (req, res) => {
       }
     }
 
-    // 3. Generate secure, single-use, expiring activation token & token hash
-    const rawActivationToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(); // 72 hours expiry
-    const randomInitialPassword = crypto.randomBytes(24).toString('hex');
-    const tokenFp = getTokenFingerprint(tokenHash, { isHashed: true });
-
-    // 4. Create employee record in database
+    // 3. Create Approved employee record directly (no activation email dependency)
+    const nowIso = new Date().toISOString();
+    const adminActor = req.user?.email || req.user?.name || 'Admin';
     const createdUser = await registerUser({
       name: name.trim(),
       username: cleanUsername,
       email: cleanOfficialEmail,
-      password: randomInitialPassword, // Random placeholder; cannot be used until activated
+      password: String(password),
       role: 'user',
       department: department || 'IT',
       position: position || 'Team Specialist',
-      joiningDate: joiningDate || new Date().toISOString().split('T')[0],
+      joiningDate: joiningDate || nowIso.split('T')[0],
       contactNumber: contactNumber || '',
       resume: resume || '',
       personalEmail: cleanPersonalEmail,
-      accountStatus: 'Pending Activation',
-      mustChangePassword: true,
-      tempPasswordExpiresAt: expiresAt,
-      activationToken: tokenHash,
-      onboardingEmailStatus: 'Processing',
-      onboardingEmailSentAt: '',
+      accountStatus: 'Approved',
+      mustChangePassword: false,
+      tempPasswordExpiresAt: '',
+      activationToken: '',
+      onboardingEmailStatus: 'Admin Approved',
+      onboardingEmailSentAt: nowIso,
       brevoMessageId: '',
+      registrationDate: nowIso,
+      approvedAt: nowIso,
+      approvedBy: adminActor,
     });
 
-    console.log(
-      `[Activation] Token generated & stored for new employee ${createdUser.id} (${cleanOfficialEmail} -> ${cleanPersonalEmail}), fp=${tokenFp}, expiresAt=${expiresAt}`
-    );
-
-    // 5. Initial Audit Log
     await addDocumentAuditLog({
       employeeId: createdUser.id,
       action: 'EMPLOYEE_CREATED',
-      performedBy: 'Admin',
+      performedBy: adminActor,
       performedRole: 'admin',
-      details: `Employee ${name} (${String(employeeCategory || 'EXPERIENCED').toUpperCase()}) created in Pending Activation state. Activation link generated for personal email ${cleanPersonalEmail}.`,
+      details: `Employee ${name} (${String(employeeCategory || 'EXPERIENCED').toUpperCase()}) created and approved by admin (${adminActor}).`,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
 
-    // 5a. Persist HRD Employee Category Profile (INTERN vs EXPERIENCED)
+    // 4. Persist HRD Employee Category Profile (INTERN vs EXPERIENCED)
     try {
       await hrdProfileService.saveEmployeeCategoryProfile({
         employeeId: createdUser.id,
@@ -2384,7 +2364,7 @@ app.post('/api/admin/employees', async (req, res) => {
         internDetails: internDetails || {},
         previousCompanies: previousCompanies || [],
         professionalReferences: professionalReferences || [],
-        performedBy: 'Admin',
+        performedBy: adminActor,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
         requireFullCategoryFields: false,
       });
@@ -2392,7 +2372,7 @@ app.post('/api/admin/employees', async (req, res) => {
       console.warn('[Onboarding] Non-fatal HRD category persistence notice:', hrdErr.message);
     }
 
-    // 5b. Sync onboarding resume (if uploaded) into HRD employee-documents/EMP-<id>/resume/
+    // 5. Sync onboarding resume (if uploaded) into HRD employee-documents/EMP-<id>/resume/
     if (resume && String(resume).startsWith('/uploads/')) {
       try {
         const resumeBasename = path.basename(String(resume));
@@ -2423,7 +2403,7 @@ app.post('/api/admin/employees', async (req, res) => {
             documentType: 'Resume / CV',
             visibility: 'Shared_With_Employee',
             description: 'Uploaded during employee onboarding',
-            uploadedBy: 'Admin',
+            uploadedBy: adminActor,
           });
           await addEmployeeDocument({
             employeeId: createdUser.id,
@@ -2437,7 +2417,7 @@ app.post('/api/admin/employees', async (req, res) => {
             googleDriveFileId: uploadRes.storagePath || `supa_${Date.now()}`,
             googleDriveFolderId: 'employee-documents',
             cloudStoragePath: uploadRes.storageObjectKey || `employee-documents/${uploadRes.storagePath}`,
-            uploadedBy: 'Admin',
+            uploadedBy: adminActor,
             visibility: 'Shared_With_Employee',
             accessPermissions: 'view_download',
           });
@@ -2447,116 +2427,21 @@ app.post('/api/admin/employees', async (req, res) => {
       }
     }
 
-    // 6. Record Initial Email Log entry
-    await addEmailLog({
-      employeeId: createdUser.id,
-      recipientEmail: cleanPersonalEmail,
-      subject: 'Welcome to AIMV Tech – Activate Your Employee Account',
-      provider: 'gmail_smtp',
-      status: 'Processing',
+    io.to('admins').emit('user_modules_updated');
+    io.to('admins').emit('access_requests_updated');
+
+    return res.status(201).json({
+      id: createdUser.id,
+      employeeCode: `EMP-${createdUser.id}`,
+      name: createdUser.name,
+      username: createdUser.username,
+      email: createdUser.email,
+      personalEmail: createdUser.personalEmail,
+      department: createdUser.department,
+      position: createdUser.position,
+      accountStatus: 'Approved',
+      message: `Employee ${createdUser.name} created and approved for portal login.`,
     });
-
-    // 7. Dispatch Activation Email via Gmail SMTP (Nodemailer)
-    let emailResult = null;
-    try {
-      const resolvedPortalUrl = resolveFrontendUrl({ req });
-      emailResult = await emailService.sendActivationEmailViaGmailSmtp({
-        employeeName: createdUser.name,
-        employeeId: createdUser.id || `EMP-${cleanUsername}`,
-        personalEmail: cleanPersonalEmail,
-        officialEmail: createdUser.email,
-        username: cleanUsername,
-        activationToken: rawActivationToken,
-        portalUrl: resolvedPortalUrl,
-        req,
-      });
-    } catch (sendErr) {
-      emailResult = {
-        success: false,
-        status: 'Failed',
-        error: emailService.sanitizeError(sendErr),
-      };
-    }
-
-    // 8. Update database according to Gmail SMTP delivery response
-    if (emailResult && emailResult.success) {
-      await updateUser(createdUser.id, {
-        onboardingEmailStatus: 'Accepted',
-        onboardingEmailSentAt: new Date().toISOString(),
-        brevoMessageId: emailResult.messageId || '',
-      });
-
-      await updateEmailLogStatus({
-        recipientEmail: cleanPersonalEmail,
-        providerMessageId: emailResult.messageId || '',
-        status: 'Accepted',
-      });
-
-      await addDocumentAuditLog({
-        employeeId: createdUser.id,
-        action: 'EMAIL_SENT_GMAIL_SMTP',
-        performedBy: 'Gmail SMTP',
-        performedRole: 'system',
-        details: `Activation email delivered via Gmail SMTP to ${cleanPersonalEmail}. Message ID: ${emailResult.messageId || 'N/A'}.`,
-        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
-      });
-
-      io.to('admins').emit('user_modules_updated');
-
-      return res.status(201).json({
-        id: createdUser.id,
-        name: createdUser.name,
-        username: createdUser.username,
-        email: createdUser.email,
-        personalEmail: createdUser.personalEmail,
-        department: createdUser.department,
-        position: createdUser.position,
-        accountStatus: 'Pending Activation',
-        emailStatus: 'Accepted',
-        emailProvider: 'gmail_smtp',
-        messageId: emailResult.messageId,
-        recipientEmail: cleanPersonalEmail,
-        message: `Employee ${createdUser.name} created successfully. Account activation email sent via Gmail SMTP to ${cleanPersonalEmail}.`,
-      });
-    } else {
-      // Email delivery failed, but employee record is safely preserved for retry
-      const failReason = emailResult?.error || 'Unknown Gmail SMTP delivery error';
-      await updateUser(createdUser.id, {
-        onboardingEmailStatus: 'Failed',
-      });
-
-      await updateEmailLogStatus({
-        recipientEmail: cleanPersonalEmail,
-        status: 'Failed',
-        failureReason: failReason,
-      });
-
-      await addDocumentAuditLog({
-        employeeId: createdUser.id,
-        action: 'EMAIL_DELIVERY_FAILED',
-        performedBy: 'Gmail SMTP',
-        performedRole: 'system',
-        details: `Failed to dispatch activation email via Gmail SMTP to ${cleanPersonalEmail}: ${failReason}`,
-        ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
-      });
-
-      io.to('admins').emit('user_modules_updated');
-
-      return res.status(201).json({
-        id: createdUser.id,
-        name: createdUser.name,
-        username: createdUser.username,
-        email: createdUser.email,
-        personalEmail: createdUser.personalEmail,
-        department: createdUser.department,
-        position: createdUser.position,
-        accountStatus: 'Pending Activation',
-        emailStatus: 'Failed',
-        emailError: failReason,
-        recipientEmail: cleanPersonalEmail,
-        warning: `Employee record created, but Gmail SMTP activation email could not be sent: ${failReason}. You can retry anytime via 'Resend Mail'.`,
-      });
-    }
   } catch (err) {
     console.error('Error in employee creation workflow:', err);
     res.status(400).json({ error: err.message || 'Failed to create employee profile' });
@@ -2567,287 +2452,116 @@ app.post('/api/admin/employees', async (req, res) => {
   }
 });
 
-// Prevent duplicate concurrent activation emails per employee when network/SMTP is slow
-const inFlightActivationSends = new Set();
+// =====================================================
+// ADMIN APPROVAL-BASED EMPLOYEE ACCESS REQUESTS APIs
+// =====================================================
 
-// Resend activation email handler
-
-async function handleResendActivation(req, res) {
-  const empKey = String(req.params.id || '').trim();
-
-  if (!empKey) {
-    return res.status(400).json({
-      error: 'Employee ID is required.',
-    });
-  }
-
-  if (inFlightActivationSends.has(empKey)) {
-    return res.status(409).json({
-      success: false,
-      error: 'An activation email request for this employee is already in progress. Please wait for it to finish before retrying.',
-    });
-  }
-
-  inFlightActivationSends.add(empKey);
-
-  let user = null;
-  let recipient = '';
-  let previousToken = '';
-  let previousExpiry = '';
-  let tokenWasSaved = false;
-  let smtpAttemptStarted = false;
-
+app.get('/api/admin/access-requests', requireAdmin, async (req, res) => {
   try {
-    user = await findUserById(empKey);
+    const { status = 'All', search = '', sort = 'newest' } = req.query;
+    const result = await getEmployeeAccessRequests({ status, search, sort });
+    res.json(result);
+  } catch (err) {
+    console.error('[AccessRequests] Fetch error:', err);
+    res.status(500).json({ error: 'Failed to load employee access requests.' });
+  }
+});
 
-    if (!user) {
-      return res.status(404).json({
-        error: 'Employee record not found.',
-      });
+app.get('/api/admin/access-requests/pending', requireAdmin, async (req, res) => {
+  try {
+    const { search = '', sort = 'newest' } = req.query;
+    const result = await getEmployeeAccessRequests({ status: 'pending', search, sort });
+    res.json(result);
+  } catch (err) {
+    console.error('[AccessRequests] Fetch pending error:', err);
+    res.status(500).json({ error: 'Failed to load pending access requests.' });
+  }
+});
+
+app.post('/api/admin/access-requests/:id/approve', requireAdmin, async (req, res) => {
+  try {
+    const cleanId = String(req.params.id || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Employee request ID is required.' });
+    }
+    if (String(req.user?.id || '') === cleanId) {
+      return res.status(400).json({ error: 'You cannot modify your own administrator account here.' });
     }
 
-    if (user.accountStatus === 'Active') {
-      return res.status(400).json({
-        error: 'This employee account is already active.',
-      });
-    }
-
-    if (user.accountStatus === 'Deactivated') {
-      return res.status(403).json({
-        error: 'This employee account is deactivated.',
-      });
-    }
-
-    recipient = String(user.personalEmail || user.email || '')
-      .trim()
-      .toLowerCase();
-
-    if (!recipient) {
-      return res.status(400).json({
-        error: 'No personal email address registered for this employee.',
-      });
-    }
-
-    // Preserve the previous activation token and expiry.
-    previousToken = user.activationToken || '';
-    previousExpiry = user.tempPasswordExpiresAt || '';
-
-    // Generate a new secure activation token.
-    const rawActivationToken = crypto.randomBytes(32).toString('hex');
-
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawActivationToken)
-      .digest('hex');
-
-    const tokenFp = getTokenFingerprint(tokenHash, {
-      isHashed: true,
+    const adminActor = req.user?.email || req.user?.name || 'Admin';
+    const updatedUser = await approveEmployeeAccess({
+      userId: cleanId,
+      adminIdentifier: adminActor,
     });
-
-    // Activation link expires after 7 days.
-    const expiresAt = new Date(
-      Date.now() + 7 * 24 * 60 * 60 * 1000
-    ).toISOString();
-
-    console.log(
-      `[Activation] New token generated for employee ${user.id}, fp=${tokenFp}, expiresAt=${expiresAt}`
-    );
-
-    // IMPORTANT:
-    // Save the new token BEFORE sending the activation email.
-    // This prevents the invalid-token race condition.
-    await updateUser(user.id, {
-      activationToken: tokenHash,
-      tempPasswordExpiresAt: expiresAt,
-      onboardingEmailStatus: 'Processing',
-    });
-
-    tokenWasSaved = true;
-
-    await addEmailLog({
-      employeeId: user.id,
-      recipientEmail: recipient,
-      subject: 'Welcome to AIMV Tech – Activate Your Employee Account',
-      provider: 'gmail_smtp',
-      status: 'Processing',
-    });
-
-    // Resolve the correct frontend URL.
-    const resolvedPortalUrl = resolveFrontendUrl({ req });
-
-    // Send activation email through Gmail SMTP.
-    smtpAttemptStarted = true;
-
-    let emailResult;
-
-    try {
-      emailResult = await emailService.sendActivationEmailViaGmailSmtp({
-        employeeName: user.name,
-        employeeId: user.id || `EMP-${user.username}`,
-        personalEmail: recipient,
-        officialEmail: user.email,
-        username: user.username,
-        activationToken: rawActivationToken,
-        portalUrl: resolvedPortalUrl,
-        req,
-      });
-    } catch (sendErr) {
-      emailResult = {
-        success: false,
-        status: 'Failed',
-        error: emailService.sanitizeError(sendErr),
-        isConnectionTimeout: false,
-      };
-    }
-
-    // Handle SMTP failure.
-    if (!emailResult || !emailResult.success) {
-      const failReason =
-        emailResult?.error ||
-        'Failed to send activation email through Gmail SMTP.';
-
-      // If SMTP timed out, Gmail may have accepted the email
-      // even though our application did not receive confirmation.
-      // Keep the new token valid to avoid sending an unusable link.
-      if (emailResult?.isConnectionTimeout) {
-        await updateUser(user.id, {
-          onboardingEmailStatus: 'Failed - Delivery Unconfirmed',
-        });
-      } else {
-        // For a confirmed failure, restore the previous token.
-        await updateUser(user.id, {
-          activationToken: previousToken,
-          tempPasswordExpiresAt: previousExpiry,
-          onboardingEmailStatus: 'Failed',
-        });
-
-        tokenWasSaved = false;
-      }
-
-      console.warn(
-        `[Activation] Gmail SMTP failed for employee ${user.id}: ${failReason}`
-      );
-
-      await updateEmailLogStatus({
-        recipientEmail: recipient,
-        status: 'Failed',
-        failureReason: failReason,
-      });
-
-      await addDocumentAuditLog({
-        employeeId: user.id,
-        action: 'EMAIL_DELIVERY_FAILED',
-        performedBy: 'Gmail SMTP',
-        performedRole: 'system',
-        details: `Activation email failed or delivery could not be confirmed for ${recipient}: ${failReason}`,
-        ipAddress:
-          req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
-      });
-
-      io.to('admins').emit('user_modules_updated');
-
-      return res.status(
-        emailResult?.isConnectionTimeout ? 504 : 400
-      ).json({
-        success: false,
-        emailStatus: 'Failed',
-        error: failReason,
-      });
-    }
-
-    // Email accepted by Gmail SMTP.
-    // The activation token is already saved, so do not overwrite it.
-    await updateUser(user.id, {
-      onboardingEmailStatus: 'Accepted',
-      onboardingEmailSentAt: new Date().toISOString(),
-      brevoMessageId: emailResult.messageId || '',
-    });
-
-    console.log(
-      `[Activation] Email accepted by Gmail SMTP for employee ${user.id}. Token fp=${tokenFp}`
-    );
-
-    await updateEmailLogStatus({
-      recipientEmail: recipient,
-      providerMessageId: emailResult.messageId || '',
-      status: 'Accepted',
-    });
+    invalidateAuthStateCache(cleanId);
 
     await addDocumentAuditLog({
-      employeeId: user.id,
-      action: 'EMAIL_RESENT_GMAIL_SMTP',
-      performedBy: 'Admin',
+      employeeId: cleanId,
+      action: 'ACCESS_REQUEST_APPROVED',
+      performedBy: adminActor,
       performedRole: 'admin',
-      details: `Activation email accepted by Gmail SMTP for ${recipient}. Message ID: ${emailResult.messageId || 'N/A'}.`,
-      ipAddress:
-        req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+      details: `Employee access request approved for ${updatedUser.name} (${updatedUser.email}) by ${adminActor}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
 
+    io.to('admins').emit('access_requests_updated');
     io.to('admins').emit('user_modules_updated');
 
-    return res.json({
+    res.json({
       success: true,
-      emailStatus: 'Accepted',
-      emailProvider: 'gmail_smtp',
-      messageId: emailResult.messageId || null,
-      recipientEmail: recipient,
-      message: `Activation email accepted by Gmail SMTP for ${recipient}.`,
+      message: `${updatedUser.name}'s account has been approved. They can now sign in to the Employee Portal.`,
+      request: updatedUser,
     });
-
   } catch (err) {
-    const safeErr = emailService.sanitizeError(err);
+    const status = /not found/i.test(err.message) ? 404 : 400;
+    res.status(status).json({ error: err.message || 'Failed to approve employee access request.' });
+  }
+});
 
-    console.error(
-      '[Activation] Error resending activation email:',
-      safeErr
-    );
-
-    // Restore the old token only if SMTP was never attempted.
-    // After SMTP starts, delivery may be ambiguous.
-    if (user?.id && tokenWasSaved && !smtpAttemptStarted) {
-      await updateUser(user.id, {
-        activationToken: previousToken,
-        tempPasswordExpiresAt: previousExpiry,
-        onboardingEmailStatus: 'Failed',
-      }).catch(() => null);
-    } else if (user?.id && tokenWasSaved) {
-      await updateUser(user.id, {
-        onboardingEmailStatus: 'Failed - Delivery Unconfirmed',
-      }).catch(() => null);
-    } else if (user?.id) {
-      await updateUser(user.id, {
-        onboardingEmailStatus: 'Failed',
-      }).catch(() => null);
+app.post('/api/admin/access-requests/:id/reject', requireAdmin, async (req, res) => {
+  try {
+    const cleanId = String(req.params.id || '').trim();
+    const reason = String(req.body?.reason || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Employee request ID is required.' });
+    }
+    if (String(req.user?.id || '') === cleanId) {
+      return res.status(400).json({ error: 'You cannot reject your own administrator account.' });
     }
 
-    if (recipient) {
-      await updateEmailLogStatus({
-        recipientEmail: recipient,
-        status: 'Failed',
-        failureReason: safeErr,
-      }).catch(() => null);
-    }
+    const adminActor = req.user?.email || req.user?.name || 'Admin';
+    const updatedUser = await rejectEmployeeAccess({
+      userId: cleanId,
+      adminIdentifier: adminActor,
+      reason,
+    });
+    invalidateAuthStateCache(cleanId);
 
-    if (user?.id) {
-      io.to('admins').emit('user_modules_updated');
-    }
-
-    return res.status(500).json({
-      success: false,
-      error: safeErr || 'Failed to resend activation email.',
+    await addDocumentAuditLog({
+      employeeId: cleanId,
+      action: 'ACCESS_REQUEST_REJECTED',
+      performedBy: adminActor,
+      performedRole: 'admin',
+      details: `Employee access request rejected for ${updatedUser.name} (${updatedUser.email}) by ${adminActor}.${reason ? ` Reason: ${reason}` : ''}`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
 
-  } finally {
-    inFlightActivationSends.delete(empKey);
+    io.to('admins').emit('access_requests_updated');
+    io.to('admins').emit('user_modules_updated');
+
+    res.json({
+      success: true,
+      message: `${updatedUser.name}'s registration request has been rejected.`,
+      request: updatedUser,
+    });
+  } catch (err) {
+    const status = /not found/i.test(err.message) ? 404 : 400;
+    res.status(status).json({ error: err.message || 'Failed to reject employee access request.' });
   }
-}
-
-
-app.post('/api/admin/employees/:id/resend-activation', handleResendActivation);
-app.post('/api/admin/employees/:id/resend-credentials', handleResendActivation);
+});
 
 // GET /api/admin/employees/:id/email-logs
-app.get('/api/admin/employees/:id/email-logs', async (req, res) => {
+app.get('/api/admin/employees/:id/email-logs', requireAdmin, async (req, res) => {
   try {
     const logs = await getEmailLogs({ employeeId: req.params.id });
     res.json(logs);
@@ -2856,10 +2570,11 @@ app.get('/api/admin/employees/:id/email-logs', async (req, res) => {
   }
 });
 
-// GET /api/smtp/status (and legacy alias /api/brevo/status without exposing credentials)
+// GET /api/smtp/status (runs safe transporter.verify() unless ?verify=false, without exposing credentials)
 app.get(['/api/smtp/status', '/api/email/status', '/api/brevo/status'], async (req, res) => {
   try {
-    const diagnostics = await emailService.getDiagnostics();
+    const verify = String(req.query.verify ?? 'true').toLowerCase() !== 'false';
+    const diagnostics = await emailService.getDiagnostics({ verify });
     res.json(diagnostics);
   } catch (err) {
     res.status(500).json({ error: emailService.sanitizeError(err) });
@@ -3027,31 +2742,53 @@ app.post('/api/webhooks/resend', async (req, res) => {
   }
 });
 
-app.patch('/api/admin/employees/:id/status', async (req, res) => {
+app.patch('/api/admin/employees/:id/status', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    if (!['Active', 'Deactivated'].includes(status)) {
-      return res.status(400).json({ error: 'Status must be either "Active" or "Deactivated".' });
+    const allowedStatuses = ['Approved', 'Active', 'Deactivated', 'Rejected'];
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({ error: 'Status must be one of Approved, Active, Deactivated, or Rejected.' });
     }
 
     const employee = await findUserById(id);
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found.' });
     }
+    if (employee.role === 'admin' && ['Deactivated', 'Rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Administrator accounts cannot be rejected or deactivated here.' });
+    }
 
-    await updateUser(id, { accountStatus: status });
+    const adminActor = req.user?.email || req.user?.name || 'Admin';
+    const updates = { accountStatus: status };
+    if (status === 'Approved' || status === 'Active') {
+      updates.approvedAt = new Date().toISOString();
+      updates.approvedBy = adminActor;
+      updates.rejectedAt = '';
+      updates.rejectedBy = '';
+      updates.rejectionReason = '';
+    } else if (status === 'Rejected') {
+      updates.rejectedAt = new Date().toISOString();
+      updates.rejectedBy = adminActor;
+      updates.tokenVersion = (Number(employee.tokenVersion) || 1) + 1;
+    } else if (status === 'Deactivated') {
+      updates.tokenVersion = (Number(employee.tokenVersion) || 1) + 1;
+    }
+
+    await updateUser(id, updates);
+    invalidateAuthStateCache(id);
 
     await addDocumentAuditLog({
       employeeId: id,
       action: 'STATUS_CHANGED',
-      performedBy: 'Admin',
+      performedBy: adminActor,
       performedRole: 'admin',
       details: `Account status updated from ${employee.accountStatus} to ${status}.`,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
     });
 
     io.to('admins').emit('user_modules_updated');
+    io.to('admins').emit('access_requests_updated');
 
     res.json({
       success: true,
@@ -3131,7 +2868,7 @@ app.delete('/api/admin/employees/:id', requireAdmin, async (req, res) => {
   }
 });
 
-app.get('/api/admin/employees/:id/audit-logs', async (req, res) => {
+app.get('/api/admin/employees/:id/audit-logs', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const logs = await getDocumentAuditLogs({ employeeId: id, limit: 100 });
@@ -3144,23 +2881,19 @@ app.get('/api/admin/employees/:id/audit-logs', async (req, res) => {
 
 // --- TASK ROUTES ---
 
-app.get('/api/tasks', async (req, res) => {
+app.get('/api/tasks', authenticateToken, async (req, res) => {
   try {
-    const { role, email } = req.query;
+    const { role } = req.query;
     const allTasks = await getAllTasks();
 
-    if (role === 'admin') {
+    if (req.user.role === 'admin' && role === 'admin') {
       return res.json(allTasks);
     }
 
-    if (!email) {
-      return res.status(400).json({ error: 'User email or identifier is required' });
-    }
-
-    const user = await findUserByNameOrEmail(email);
-    const targetEmail = String(email).trim().toLowerCase();
-    const targetName = user?.name ? user.name.trim().toLowerCase() : '';
-    const targetUsername = user?.username ? user.username.trim().toLowerCase() : '';
+    const targetEmail = String(req.user.email || '').trim().toLowerCase();
+    const user = await findUserById(req.user.id);
+    const targetName = (user?.name || req.user.name || '').trim().toLowerCase();
+    const targetUsername = (user?.username || req.user.username || '').trim().toLowerCase();
 
     const userTasks = allTasks.filter((t) => {
       const assigned = (t.assignedTo || '').trim().toLowerCase();
@@ -3178,7 +2911,7 @@ app.get('/api/tasks', async (req, res) => {
   }
 });
 
-app.post('/api/tasks', async (req, res) => {
+app.post('/api/tasks', requireAdmin, async (req, res) => {
   try {
     const { assignedTo, title, description, deadline, adminAttachment, department } = req.body;
     if (!assignedTo || !title) {
@@ -3301,7 +3034,7 @@ async function syncTaskAttachmentToDepartment({
   }
 }
 
-app.post('/api/attachments/upload', (req, res) => {
+app.post('/api/attachments/upload', authenticateToken, (req, res) => {
   uploadAttachment.single('file')(req, res, async (err) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -3445,7 +3178,7 @@ app.post('/api/attachments/upload', (req, res) => {
 });
 
 // POST /api/attachments/upload-multiple
-app.post('/api/attachments/upload-multiple', (req, res) => {
+app.post('/api/attachments/upload-multiple', authenticateToken, (req, res) => {
   uploadAttachment.array('files', 10)(req, res, async (err) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -3554,12 +3287,12 @@ app.post('/api/attachments/upload-multiple', (req, res) => {
   });
 });
 
-app.get('/api/attachments', async (req, res) => {
+app.get('/api/attachments', authenticateToken, async (req, res) => {
   try {
-    const { role, email } = req.query;
+    const { role } = req.query;
     const allAttachments = await getAllAttachments();
 
-    if (role === 'admin') {
+    if (req.user.role === 'admin' && role === 'admin') {
       return res.json(
         allAttachments.map((att) => ({
           ...att,
@@ -3569,13 +3302,9 @@ app.get('/api/attachments', async (req, res) => {
       );
     }
 
-    if (!email) {
-      return res.status(400).json({ error: 'User email is required' });
-    }
-
     const allTasks = await getAllTasks();
-    const user = await findUserByNameOrEmail(email);
-    const targetEmail = String(email).trim().toLowerCase();
+    const user = await findUserById(req.user.id);
+    const targetEmail = String(user?.email || req.user.email || '').trim().toLowerCase();
     const targetName = user?.name ? user.name.trim().toLowerCase() : '';
     const targetUsername = user?.username ? user.username.trim().toLowerCase() : '';
 
@@ -3621,10 +3350,9 @@ app.get('/api/attachments', async (req, res) => {
   }
 });
 
-app.get('/api/attachments/:taskId', async (req, res) => {
+app.get('/api/attachments/:taskId', authenticateToken, async (req, res) => {
   try {
     const { taskId } = req.params;
-    const { role, email } = req.query;
 
     if (!taskId) {
       return res.status(400).json({ error: 'Task ID is required' });
@@ -3638,13 +3366,13 @@ app.get('/api/attachments/:taskId', async (req, res) => {
     }
 
     // Role-based task access verification
-    if (role === 'user' && email) {
-      const uEmail = String(email).trim().toLowerCase();
+    if (req.user.role !== 'admin') {
+      const uEmail = String(req.user.email || '').trim().toLowerCase();
       const assignedTarget = String(task.assignedTo || '').trim().toLowerCase();
       const assignedEmailTarget = String(task.assignedToEmail || '').trim().toLowerCase();
 
       if (uEmail !== assignedTarget && uEmail !== assignedEmailTarget) {
-        const userObj = await findUserByNameOrEmail(uEmail);
+        const userObj = await findUserById(req.user.id);
         const userName = userObj?.name?.trim().toLowerCase();
         const userHandle = userObj?.username?.trim().toLowerCase();
 
@@ -3682,11 +3410,14 @@ app.get('/api/attachments/download/:attachmentId', async (req, res) => {
 
     if (role === 'user' && email && task) {
       const uEmail = String(email).trim().toLowerCase();
+      const userObj = (await findUserByExactIdentifier(uEmail)) || (await findUserByNameOrEmail(uEmail));
+      if (!userObj || normalizeAccountStatus(userObj.accountStatus) !== 'approved') {
+        return res.status(403).json({ error: 'Access denied: Your account is not approved.' });
+      }
       const assignedTarget = String(task.assignedTo || '').trim().toLowerCase();
       const assignedEmailTarget = String(task.assignedToEmail || '').trim().toLowerCase();
 
       if (uEmail !== assignedTarget && uEmail !== assignedEmailTarget) {
-        const userObj = await findUserByNameOrEmail(uEmail);
         const userName = userObj?.name?.trim().toLowerCase();
         const userHandle = userObj?.username?.trim().toLowerCase();
 
@@ -3797,11 +3528,11 @@ app.get('/api/attachments/:attachmentId/signed-url', async (req, res) => {
   }
 });
 
-app.delete('/api/attachments/:attachmentId', async (req, res) => {
+app.delete('/api/attachments/:attachmentId', authenticateToken, async (req, res) => {
   try {
     const { attachmentId } = req.params;
-    const role = (req.body && req.body.role) || req.query.role;
-    const email = (req.body && req.body.email) || req.query.email;
+    const role = req.user.role;
+    const email = req.user.email;
 
     if (!attachmentId) {
       return res.status(400).json({ error: 'Attachment ID is required' });
@@ -5051,14 +4782,16 @@ app.delete('/api/admin/employee-documents/:docId', requireAdmin, async (req, res
 });
 
 // GET /api/employee/profile
-app.get('/api/employee/profile', async (req, res) => {
+app.get('/api/employee/profile', authenticateToken, async (req, res) => {
   try {
-    const { email } = req.query;
-    if (!email) {
-      return res.status(400).json({ error: 'Email parameter is required.' });
-    }
+    const requestedEmail = req.query?.email ? String(req.query.email).trim().toLowerCase() : '';
+    let user = null;
 
-    const user = await findUserByNameOrEmail(String(email).trim().toLowerCase());
+    if (req.user.role === 'admin' && requestedEmail) {
+      user = await findUserByExactIdentifier(requestedEmail) || (await findUserByNameOrEmail(requestedEmail));
+    } else {
+      user = await findUserById(req.user.id);
+    }
     if (!user) {
       return res.status(404).json({ error: 'Employee account not found.' });
     }
@@ -5076,9 +4809,12 @@ app.get('/api/employee/profile', async (req, res) => {
       position: user.position || 'Team Specialist',
       designation: user.position || 'Team Specialist',
       joiningDate: user.joiningDate || '2024-01-01',
+      registrationDate: user.registrationDate || user.joiningDate || '',
+      approvedAt: user.approvedAt || '',
+      approvedBy: user.approvedBy || '',
       reportingManager: 'Company Administrator / HR Management',
-      accountStatus: user.accountStatus || 'Active',
-      employmentStatus: user.accountStatus || 'Active',
+      accountStatus: user.accountStatus || 'Approved',
+      employmentStatus: user.accountStatus || 'Approved',
       resume: user.resume || '',
     });
   } catch (err) {
@@ -5088,7 +4824,7 @@ app.get('/api/employee/profile', async (req, res) => {
 });
 
 // PATCH /api/tasks/:id/submit-proof
-app.patch('/api/tasks/:id/submit-proof', async (req, res) => {
+app.patch('/api/tasks/:id/submit-proof', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const { proofAttachment, userNote, markCompleted } = req.body;
@@ -5795,6 +5531,7 @@ if (require.main === module && !IS_SERVERLESS) {
     .then(() => {
       server.listen(PORT, () => {
         console.log(`Backend server running on http://localhost:${PORT}`);
+        emailService.verifySmtpConnection().catch(() => {});
       });
     })
     .catch((err) => {

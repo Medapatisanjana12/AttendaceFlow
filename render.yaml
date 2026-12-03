@@ -11,9 +11,9 @@ services:
       - key: NODE_ENV
         value: production
       - key: FRONTEND_URL
-        value: https://attendaceflow.onrender.com
+        value: https://attendaceflow-godr.vercel.app
       - key: EMPLOYEE_PORTAL_URL
-        value: https://attendaceflow.onrender.com
+        value: https://attendaceflow-godr.vercel.app
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT
@@ -45,4 +45,6 @@ services:
       - key: GOOGLE_DRIVE_ROOT_FOLDER_ID
         sync: false
       - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: SENTRY_DSN
         sync: false

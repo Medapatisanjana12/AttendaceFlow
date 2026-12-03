@@ -1559,6 +1559,92 @@ button {
   border-radius: 18px;
   box-shadow: 0 6px 24px rgba(36, 33, 88, 0.06);
   margin-bottom: 24px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.att-admin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  min-width: 0;
+}
+
+.att-admin-panel > .card,
+.att-mgmt-top-grid > .card {
+  margin-bottom: 0;
+}
+
+.att-admin-panel .settings-alert {
+  margin: 0 0 14px 0;
+}
+
+.att-admin-panel .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.att-admin-panel .form-group label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.att-admin-panel .form-group input,
+.att-admin-panel .form-group select {
+  width: 100%;
+  height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: #0F172A;
+  background-color: #FFFFFF;
+  outline: none;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.att-admin-panel .form-group input:focus,
+.att-admin-panel .form-group select:focus {
+  border-color: #F16F28;
+  box-shadow: 0 0 0 3px rgba(241, 111, 40, 0.15);
+}
+
+.att-admin-panel .form-title-row {
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.table-responsive {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+
+.formal-table {
+  width: 100%;
+  min-width: 920px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.formal-table th,
+.formal-table td {
+  padding: 12px 14px;
+  vertical-align: middle;
+  border-bottom: 1px solid #ECEAF6;
+}
+
+.formal-table th {
+  white-space: nowrap;
 }
 
 .card h3 {
@@ -5586,6 +5672,15 @@ tbody tr.admin-task-row .note-bubble {
   }
   .sidebar-nav-item {
     width: auto;
+  }
+  .formal-view-container {
+    padding: 18px 16px 28px 16px;
+  }
+  .formal-topbar {
+    padding: 14px 16px;
+  }
+  .att-admin-panel .card {
+    padding: 18px 16px;
   }
 }
 
@@ -11198,8 +11293,11 @@ tbody tr.admin-task-row .note-bubble {
 .att-mgmt-top-grid,
 .emp-attendance-summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
 }
 
 .office-saved-box {
@@ -11640,26 +11738,84 @@ tbody tr.admin-task-row .note-bubble {
 ===================================================================== */
 .timings-config-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
   align-items: end;
 }
 
 .attendance-kpi-grid-6 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.att-records-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #E2E8F0;
 }
 
 .att-filters-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
+  width: 100%;
+}
+
+.att-filters-toolbar .att-filter-control,
+.att-filters-toolbar .att-filter-search {
+  height: 40px;
+  min-width: 0;
+  box-sizing: border-box;
+  flex: 1 1 155px;
+}
+
+.att-filters-toolbar .att-filter-search {
+  flex: 2 1 220px;
+}
+
+.att-filters-toolbar .att-filter-reset-btn {
+  height: 40px;
+  padding: 0 12px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .att-kpi-card.red {
-  border-top: 4px solid #DC2626;
+  border-left-color: #DC2626;
+}
+
+@media (max-width: 1280px) {
+  .attendance-kpi-grid-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1024px) {
+  .att-mgmt-top-grid,
+  .emp-attendance-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .attendance-kpi-grid-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .att-admin-panel .form-row {
+    grid-template-columns: 1fr;
+  }
+  .att-filters-toolbar .att-filter-control,
+  .att-filters-toolbar .att-filter-search {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 
 .emp-category-badge {
@@ -12395,5 +12551,144 @@ tbody tr.admin-task-row .note-bubble {
   .lv-form-row,
   .lv-detail-kv {
     grid-template-columns: 1fr;
+  }
+}
+
+/* =====================================================================
+   EMPLOYEE ACCESS REQUESTS & ADMIN APPROVAL STATUS STYLES
+   ===================================================================== */
+.ar-notification-banner {
+  background: linear-gradient(135deg, #FFF7ED 0%, #FFFBEB 100%);
+  border: 1px solid #FDBA74;
+  border-left: 5px solid #F16F28;
+  border-radius: 12px;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.ar-notification-banner strong {
+  display: block;
+  color: #9A3412;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+
+.ar-notification-banner span {
+  font-size: 13px;
+  color: #7C2D12;
+}
+
+.ar-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ar-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.ar-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ar-sort-select {
+  width: auto;
+  height: 40px;
+  min-width: 170px;
+}
+
+.ar-search-input {
+  height: 40px;
+  min-width: 240px;
+  box-sizing: border-box;
+}
+
+.ar-status-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ar-status-pending,
+.emp-status-badge.pending-approval {
+  background: #FFFBEB;
+  color: #B45309;
+  border: 1px solid #FDE68A;
+}
+
+.ar-status-approved,
+.emp-status-badge.approved {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+}
+
+.ar-status-rejected,
+.emp-status-badge.rejected {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FECACA;
+}
+
+.ar-status-deactivated {
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+}
+
+.btn-danger-solid {
+  background: #DC2626;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  background: #B91C1C;
+}
+
+.btn-danger-solid:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 1024px) {
+  .ar-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .ar-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .ar-toolbar-right,
+  .ar-sort-select,
+  .ar-search-input {
+    width: 100%;
   }
 }
