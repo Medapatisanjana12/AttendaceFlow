@@ -18,6 +18,7 @@ const {
   getLeavePoliciesExcel,
   getCompanyHolidaysExcel,
   getTodayIstDateString,
+  formatEmployeeDisplayCode,
 } = require('./excelservice');
 
 function round2(n) {
@@ -376,7 +377,7 @@ class PerformanceService {
 
     return {
       employeeId: String(emp.id),
-      employeeCode: `EMP-${emp.id}`,
+      employeeCode: formatEmployeeDisplayCode(emp),
       employeeName: emp.name,
       employeeEmail: emp.email,
       department: emp.department || 'IT',

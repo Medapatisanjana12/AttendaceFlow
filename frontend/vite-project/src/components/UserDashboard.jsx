@@ -614,7 +614,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
         <div className="emp-sidebar-footer">
           <div className="emp-sidebar-id-pill">
             <span className="id-label">Employee ID:</span>
-            <span className="id-val">{profile?.employeeId || `EMP-${currentUser?.id || '—'}`}</span>
+            <span className="id-val">{profile?.employeeCode || profile?.employeeId || currentUser?.employeeCode || 'Pending Login'}</span>
           </div>
           <button
             type="button"
@@ -713,7 +713,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                     </span>
                   </div>
                   <div className="hero-id-tag">
-                    {profile?.employeeId || `EMP-${currentUser?.id || '—'}`}
+                    {profile?.employeeCode || profile?.employeeId || currentUser?.employeeCode || 'Pending Login'}
                   </div>
                 </div>
 
@@ -724,7 +724,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                     <div className="tile-content">
                       <label className="tile-label">Employee ID</label>
                       <strong className="tile-value">
-                        {profile?.employeeId || `EMP-${currentUser?.id || '—'}`}
+                        {profile?.employeeCode || profile?.employeeId || currentUser?.employeeCode || 'Pending Login'}
                       </strong>
                     </div>
                   </div>

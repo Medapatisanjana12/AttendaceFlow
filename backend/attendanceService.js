@@ -38,6 +38,7 @@ const {
   findPermanentOfficeQrByHash,
   getAllUsers,
   getDocumentAuditLogs,
+  formatEmployeeDisplayCode,
 } = require('./excelservice');
 
 const DEFAULT_ALLOWED_RADIUS_METERS = parseInt(process.env.ATTENDANCE_DEFAULT_RADIUS_METERS || '100', 10);
@@ -1074,7 +1075,7 @@ class AttendanceService {
       const emp = userMap.get(String(v.employeeId));
       return {
         ...v,
-        employeeCode: `EMP-${v.employeeId}`,
+        employeeCode: formatEmployeeDisplayCode(emp || { id: v.employeeId, employeeCode: '' }),
         employeeName: emp?.name || `Employee #${v.employeeId}`,
         department: emp?.department || 'IT',
       };
@@ -1124,7 +1125,7 @@ class AttendanceService {
 
     return {
       ...rec,
-      employeeCode: `EMP-${rec.employeeId}`,
+      employeeCode: formatEmployeeDisplayCode(emp || { id: rec.employeeId, employeeCode: '' }),
       employeeName: rec.employeeName || emp?.name || `Employee #${rec.employeeId}`,
       department: rec.department || emp?.department || 'IT',
       arrivalStatus,

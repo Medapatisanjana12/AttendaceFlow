@@ -13,6 +13,7 @@ const {
   getProfessionalReferencesRecords,
   saveProfessionalReferencesRecords,
   addDocumentAuditLog,
+  formatEmployeeDisplayCode,
 } = require('./excelservice');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -248,7 +249,7 @@ class HrdProfileService {
 
         return {
           userId: empId,
-          employeeCode: `EMP-${empId}`,
+          employeeCode: formatEmployeeDisplayCode(u),
           name: u.name,
           username: u.username,
           email: u.email,
@@ -298,7 +299,7 @@ class HrdProfileService {
 
     return {
       employeeId: empId,
-      employeeCode: `EMP-${empId}`,
+      employeeCode: formatEmployeeDisplayCode(user),
       name: user.name,
       email: user.email,
       personalEmail: user.personalEmail || user.email,

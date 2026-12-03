@@ -366,7 +366,7 @@ export default function EmployeeProfileModal({
     'Other Employee Documents': documents.filter((d) => classifyDocBucket(d) === 'Other Employee Documents').length,
   };
 
-  const employeeCode = employee.employeeCode || `EMP-${empId}`;
+  const employeeCode = employee.employeeCode || 'Pending Login';
 
   const empCategory = categoryProfile?.employeeCategory || employee.employeeCategory || 'EXPERIENCED';
   const isIntern = empCategory === 'INTERN';

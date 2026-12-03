@@ -58,6 +58,8 @@ const {
   verifyPasswordResetToken,
   consumePasswordResetTokenAndUpdatePassword,
   normalizeAccountStatus,
+  formatEmployeeDisplayCode,
+  assignEmployeeCodeOnLogin,
   getUserAuthState,
   getUserTokenVersion,
   getEmployeeAccessRequests,
@@ -846,7 +848,7 @@ app.post('/api/register', async (req, res) => {
         'Your registration has been submitted successfully. Your account is awaiting admin approval. You will be able to access the portal once your account has been approved.',
       user: {
         id: user.id,
-        employeeCode: `EMP-${user.id}`,
+        employeeCode: formatEmployeeDisplayCode(user),
         name: user.name,
         username: user.username,
         email: user.email,
@@ -904,18 +906,29 @@ app.post('/api/login', async (req, res) => {
       });
     }
 
-    const token = signAuthToken(user);
+    // Assign sequential EMP - XX code in order of first employee login
+    const loggedInUser =
+      String(user.role || '').toLowerCase() !== 'admin'
+        ? (await assignEmployeeCodeOnLogin(user.id)) || user
+        : user;
+    const assignedEmployeeCode = formatEmployeeDisplayCode(loggedInUser);
+    const token = signAuthToken(loggedInUser);
+
+    if (String(loggedInUser.role || '').toLowerCase() !== 'admin' && !user.employeeCode && loggedInUser.employeeCode) {
+      io.to('admins').emit('user_modules_updated');
+      io.to('admins').emit('access_requests_updated');
+    }
 
     res.json({
-      id: user.id,
-      employeeCode: `EMP-${user.id}`,
-      name: user.name,
-      username: user.username,
-      email: user.email,
-      role: user.role,
-      department: user.department || 'IT',
-      personalEmail: user.personalEmail || user.email,
-      accountStatus: user.accountStatus || 'Approved',
+      id: loggedInUser.id,
+      employeeCode: assignedEmployeeCode,
+      name: loggedInUser.name,
+      username: loggedInUser.username,
+      email: loggedInUser.email,
+      role: loggedInUser.role,
+      department: loggedInUser.department || 'IT',
+      personalEmail: loggedInUser.personalEmail || loggedInUser.email,
+      accountStatus: loggedInUser.accountStatus || 'Approved',
       mustChangePassword: false,
       token,
     });
@@ -945,7 +958,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
 
     res.json({
       id: user.id,
-      employeeCode: `EMP-${user.id}`,
+      employeeCode: formatEmployeeDisplayCode(user),
       name: user.name,
       username: user.username,
       email: user.email,
@@ -1342,24 +1355,101 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
-app.patch('/api/admin/credentials', requireAdmin, async (req, res) => {
+app.post('/api/admin/change-password', requireAdmin, async (req, res) => {
   try {
-    const { currentEmail, name, newEmail, currentPassword, newPassword } = req.body;
-    if (!currentEmail || !currentPassword) {
-      return res.status(400).json({ error: 'Current email and current password are required' });
+    const { currentPassword, newPassword, confirmPassword, confirmNewPassword } = req.body || {};
+    const confirmVal = confirmPassword !== undefined ? confirmPassword : confirmNewPassword;
+
+    if (!currentPassword) {
+      return res.status(400).json({ error: 'Current password is required.' });
+    }
+    if (!newPassword || String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+    }
+    if (String(newPassword) !== String(confirmVal || '')) {
+      return res.status(400).json({ error: 'New password and confirmation do not match.' });
     }
 
     const updatedUser = await updateAdminCredentials({
-      currentEmail,
+      adminUserId: req.user.id,
+      currentEmail: req.user.email,
+      currentPassword,
+      newPassword,
+      requireNewPassword: true,
+    });
+
+    invalidateAuthStateCache(updatedUser.id);
+    const freshToken = signAuthToken(updatedUser);
+
+    await addDocumentAuditLog({
+      employeeId: updatedUser.id,
+      action: 'ADMIN_PASSWORD_CHANGED',
+      performedBy: updatedUser.name || updatedUser.email || 'Admin',
+      performedRole: 'admin',
+      details: `Administrator account password updated securely for ${updatedUser.email}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    res.json({
+      success: true,
+      message: 'Admin password changed successfully. Your new password is active immediately.',
+      user: {
+        id: updatedUser.id,
+        employeeCode: updatedUser.employeeCode,
+        name: updatedUser.name,
+        username: updatedUser.username,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        department: updatedUser.department,
+      },
+      token: freshToken,
+    });
+  } catch (err) {
+    const msg = err.message || 'Failed to change admin password.';
+    const statusCode = /incorrect/i.test(msg) ? 401 : 400;
+    res.status(statusCode).json({ error: msg });
+  }
+});
+
+app.patch('/api/admin/credentials', requireAdmin, async (req, res) => {
+  try {
+    const { currentEmail, name, newEmail, currentPassword, newPassword, confirmPassword } = req.body || {};
+    if (!currentPassword) {
+      return res.status(400).json({ error: 'Current password is required.' });
+    }
+    if (newPassword && confirmPassword !== undefined && String(newPassword) !== String(confirmPassword)) {
+      return res.status(400).json({ error: 'New password and confirmation do not match.' });
+    }
+
+    const updatedUser = await updateAdminCredentials({
+      adminUserId: req.user.id,
+      currentEmail: currentEmail || req.user.email,
       name,
       newEmail,
       currentPassword,
       newPassword,
     });
 
-    res.json(updatedUser);
+    invalidateAuthStateCache(updatedUser.id);
+    const freshToken = signAuthToken(updatedUser);
+
+    await addDocumentAuditLog({
+      employeeId: updatedUser.id,
+      action: updatedUser.passwordUpdated ? 'ADMIN_CREDENTIALS_UPDATED' : 'ADMIN_PROFILE_UPDATED',
+      performedBy: updatedUser.name || updatedUser.email || 'Admin',
+      performedRole: 'admin',
+      details: `Administrator settings updated for ${updatedUser.email}${updatedUser.passwordUpdated ? ' (password rotated)' : ''}.`,
+      ipAddress: req.ip || req.headers['x-forwarded-for'] || '127.0.0.1',
+    });
+
+    res.json({
+      ...updatedUser,
+      token: freshToken,
+    });
   } catch (err) {
-    res.status(400).json({ error: err.message || 'Failed to update admin credentials' });
+    const msg = err.message || 'Failed to update admin credentials';
+    const statusCode = /incorrect/i.test(msg) ? 401 : 400;
+    res.status(statusCode).json({ error: msg });
   }
 });
 
@@ -2432,7 +2522,7 @@ app.post('/api/admin/employees', requireAdmin, async (req, res) => {
 
     return res.status(201).json({
       id: createdUser.id,
-      employeeCode: `EMP-${createdUser.id}`,
+      employeeCode: formatEmployeeDisplayCode(createdUser),
       name: createdUser.name,
       username: createdUser.username,
       email: createdUser.email,
@@ -3771,7 +3861,7 @@ app.get('/api/departments/:id', requireAdmin, async (req, res) => {
       })
       .map((u) => ({
         userId: u.id,
-        employeeCode: `EMP-${u.id}`,
+        employeeCode: formatEmployeeDisplayCode(u),
         name: u.name,
         username: u.username,
         email: u.email,
@@ -4337,13 +4427,14 @@ app.get('/api/admin/employees/:id/profile-summary', requireAdmin, async (req, re
         };
       });
 
+    const singleEmpMap = new Map([[empId, emp]]);
     const employeeAttendance = allRecords
       .filter((r) => String(r.employeeId) === empId)
-      .map((r) => attendanceService.enrichAttendanceRecord(r, settings, null, verifications));
+      .map((r) => attendanceService.enrichAttendanceRecord(r, settings, singleEmpMap, verifications));
 
     res.json({
       employeeId: empId,
-      employeeCode: `EMP-${empId}`,
+      employeeCode: formatEmployeeDisplayCode(emp),
       employeeCategory: categoryProfile?.employeeCategory || 'EXPERIENCED',
       categoryProfile,
       tasks: employeeTasks,
@@ -4457,7 +4548,7 @@ app.get('/api/hrd/employee-documents-overview', requireAdmin, async (req, res) =
 
       return {
         userId: emp.id,
-        employeeCode: `EMP-${emp.id}`,
+        employeeCode: formatEmployeeDisplayCode(emp),
         name: emp.name,
         username: emp.username,
         email: emp.email,
@@ -4662,7 +4753,11 @@ app.get('/api/admin/employee-documents/file/:docId', async (req, res) => {
     if (bearer) {
       try {
         const decoded = jwt.verify(bearer, JWT_SECRET);
-        if (decoded.role === 'admin') authorized = true;
+        if (decoded.role === 'admin') {
+          const authState = await resolveUserAuthState(decoded.id);
+          const check = validateApprovedAccountState(authState, decoded.tv);
+          if (check.ok) authorized = true;
+        }
       } catch (_) { }
     }
     if (!authorized && req.query.token && req.query.expires) {
@@ -4797,9 +4892,11 @@ app.get('/api/employee/profile', authenticateToken, async (req, res) => {
     }
 
     // Return complete profile details without sensitive password hash
+    const displayCode = formatEmployeeDisplayCode(user);
     res.json({
       id: user.id,
-      employeeId: `EMP-${user.id}`,
+      employeeId: displayCode,
+      employeeCode: displayCode,
       name: user.name,
       username: user.username,
       email: user.email,

@@ -16,7 +16,7 @@ export const ADMIN_TAB_PATHS = {
 
 export const EMPLOYEE_TAB_PATHS = {
   personal: '/employee/profile',
-  tasks: '/employee/assigned-tasks',
+  tasks: '/user/dashboard',
   documents: '/employee/documents',
   attendance: '/employee/attendance',
   leaves: '/employee/my-leaves',
@@ -45,6 +45,8 @@ const PATH_TO_ADMIN_TAB = {
 };
 
 const PATH_TO_EMPLOYEE_TAB = {
+  '/user': 'tasks',
+  '/user/dashboard': 'tasks',
   '/employee': 'personal',
   '/employee/': 'personal',
   '/employee/profile': 'personal',
@@ -76,10 +78,13 @@ export function matchRoute(rawPath = window.location.pathname) {
     return { kind: 'public', page: 'reset-password', path };
   }
   if (path === '/login') {
-    return { kind: 'login', portal: 'user', adminOnly: false, path };
+    return { kind: 'login', portal: 'user', adminOnly: false, registerMode: false, path };
+  }
+  if (path === '/register') {
+    return { kind: 'login', portal: 'user', adminOnly: false, registerMode: true, path };
   }
   if (path === '/admin/login') {
-    return { kind: 'login', portal: 'admin', adminOnly: true, path };
+    return { kind: 'login', portal: 'admin', adminOnly: true, registerMode: false, path };
   }
   if (PATH_TO_ADMIN_TAB[path]) {
     return { kind: 'admin', tab: PATH_TO_ADMIN_TAB[path], path };

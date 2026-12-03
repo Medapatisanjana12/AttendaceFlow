@@ -133,6 +133,7 @@ async function safeReadFile(workbook, filePath = FILE_PATH) {
 
 function isCloudWorkbookSyncEnabled() {
   return (
+    !process.env.WORKLY_EXCEL_PATH &&
     String(process.env.DISABLE_CLOUD_WORKBOOK_SYNC || '').toLowerCase() !== 'true' &&
     supabaseClientManager.isConfigured()
   );
@@ -632,11 +633,12 @@ async function ensureInitializedInternal() {
       { header: 'rejectedAt', key: 'rejectedAt', width: 25 },
       { header: 'rejectedBy', key: 'rejectedBy', width: 30 },
       { header: 'rejectionReason', key: 'rejectionReason', width: 40 },
+      { header: 'employeeCode', key: 'employeeCode', width: 18 },
     ];
 
     // Seed default Admin account
     const defaultAdminHash = await bcrypt.hash('admin123', 10);
-    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Approved', 'false', '', '', 'Admin Approved', new Date().toISOString(), '', '1', '2023-01-15T00:00:00.000Z', '2023-01-15T00:00:00.000Z', 'System', '', '', '']);
+    userSheet.addRow(['1', 'Company Administrator', 'admin@company.com', defaultAdminHash, 'admin', 'admin', 'Management', 'System Administrator', '2023-01-15', '+1 555-0100', '', 'admin@company.com', 'Approved', 'false', '', '', 'Admin Approved', new Date().toISOString(), '', '1', '2023-01-15T00:00:00.000Z', '2023-01-15T00:00:00.000Z', 'System', '', '', '', 'ADMIN-01']);
 
     // Sheet 3: Attachments
     const attachmentSheet = workbook.addWorksheet('Attachments');
@@ -1111,6 +1113,7 @@ async function ensureInitializedInternal() {
           [24, 'rejectedAt', 25],
           [25, 'rejectedBy', 30],
           [26, 'rejectionReason', 40],
+          [27, 'employeeCode', 18],
         ];
         for (const [colIdx, headerName, width] of approvalCols) {
           if (userSheet.getCell(1, colIdx).value !== headerName) {
@@ -1570,12 +1573,20 @@ function normalizeAccountStatus(rawStatus) {
   return 'pending';
 }
 
+function formatEmployeeDisplayCode(user) {
+  const explicit = String(user?.employeeCode || '').trim();
+  if (explicit) return explicit;
+  if (String(user?.role || '').toLowerCase() === 'admin') return 'ADMIN-01';
+  return 'Pending Login';
+}
+
 function _mapUserRow(row) {
   const rowName = getCellValueString(row.getCell(2)) || 'User';
   const rowEmail = getCellValueString(row.getCell(3)).toLowerCase();
   const rowUsername = getCellValueString(row.getCell(6)) || rowName.toLowerCase().replace(/\s+/g, '_');
   const joiningDate = getCellValueString(row.getCell(9)) || '';
   const accountStatus = getCellValueString(row.getCell(13)) || 'Active';
+  const explicitCode = getCellValueString(row.getCell(27)) || '';
   return {
     id: getCellValueString(row.getCell(1)),
     name: rowName,
@@ -1604,6 +1615,7 @@ function _mapUserRow(row) {
     rejectedAt: getCellValueString(row.getCell(24)) || '',
     rejectedBy: getCellValueString(row.getCell(25)) || '',
     rejectionReason: getCellValueString(row.getCell(26)) || '',
+    employeeCode: explicitCode,
   };
 }
 
@@ -2036,6 +2048,7 @@ async function updateUser(userId, updates = {}) {
         if (updates.rejectedAt !== undefined) row.getCell(24).value = updates.rejectedAt;
         if (updates.rejectedBy !== undefined) row.getCell(25).value = updates.rejectedBy;
         if (updates.rejectionReason !== undefined) row.getCell(26).value = updates.rejectionReason;
+        if (updates.employeeCode !== undefined) row.getCell(27).value = updates.employeeCode;
 
         const mapped = _mapUserRow(row);
         delete mapped.passwordHash;
@@ -2330,6 +2343,7 @@ async function registerUser({
       rejectedAt,
       rejectedBy,
       rejectionReason,
+      employeeCode: '',
     };
 
     sheet.addRow([
@@ -2359,6 +2373,7 @@ async function registerUser({
       newUser.rejectedAt,
       newUser.rejectedBy,
       newUser.rejectionReason,
+      '',
     ]);
 
     await syncUserProgressSheet(workbook);
@@ -2367,69 +2382,194 @@ async function registerUser({
   });
 }
 
-async function updateAdminCredentials({ currentEmail, name, newEmail, currentPassword, newPassword }) {
+/**
+ * Assigns a sequential Employee ID starting at "EMP - 01" on an approved non-admin employee's first login.
+ * Existing codes matching "EMP - <n>" are preserved idempotently.
+ */
+async function assignEmployeeCodeOnLogin(userId) {
+  if (!userId) return null;
   return withExcelLock(async () => {
     await ensureInitializedInternal();
-    const user = await findUserByEmail(currentEmail);
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!isMatch) {
-      throw new Error('Current password is incorrect');
-    }
-
-    const targetEmail = (newEmail || currentEmail).trim().toLowerCase();
-    if (newEmail && targetEmail !== currentEmail.trim().toLowerCase()) {
-      const existing = await findUserByEmail(targetEmail);
-      if (existing && existing.id !== user.id) {
-        throw new Error('New email address is already in use');
-      }
-    }
-
-    let passwordHashToSave = user.passwordHash;
-    if (newPassword && newPassword.trim()) {
-      if (newPassword.length < 6) {
-        throw new Error('New password must be at least 6 characters long');
-      }
-      passwordHashToSave = await bcrypt.hash(newPassword, 10);
-    }
-
-    const nameToSave = name && name.trim() ? name.trim() : user.name;
+    await _refreshFromCloudOnRead({ forceCheck: true });
 
     const workbook = new ExcelJS.Workbook();
     await safeReadFile(workbook);
     const userSheet = workbook.getWorksheet('Users');
+    if (!userSheet) return null;
+
+    const cleanId = String(userId).trim();
+    let targetRow = null;
+    let maxSeq = 0;
 
     userSheet.eachRow((row, rowNumber) => {
       if (rowNumber === 1) return;
-      if (row.getCell(1).value?.toString() === user.id.toString()) {
-        row.getCell(2).value = nameToSave;
-        row.getCell(3).value = targetEmail;
-        row.getCell(4).value = passwordHashToSave;
+      if (getCellValueString(row.getCell(1)) === cleanId) {
+        targetRow = row;
+      }
+      const code = getCellValueString(row.getCell(27)).trim();
+      const match = /^EMP\s*-\s*(\d+)$/i.exec(code);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
       }
     });
 
-    if (targetEmail !== currentEmail.trim().toLowerCase()) {
+    if (!targetRow) return null;
+    const mapped = _mapUserRow(targetRow);
+    if (String(mapped.role || '').toLowerCase() === 'admin') {
+      if (!mapped.employeeCode) {
+        targetRow.getCell(27).value = 'ADMIN-01';
+        await safeWriteFile(workbook);
+        mapped.employeeCode = 'ADMIN-01';
+      }
+      return mapped;
+    }
+
+    if (/^EMP\s*-\s*\d+$/i.test(String(mapped.employeeCode || '').trim())) {
+      return mapped;
+    }
+
+    const nextSeq = maxSeq + 1;
+    const assignedCode = `EMP - ${String(nextSeq).padStart(2, '0')}`;
+    targetRow.getCell(27).value = assignedCode;
+    await syncUserProgressSheet(workbook);
+    await safeWriteFile(workbook);
+
+    return {
+      ...mapped,
+      employeeCode: assignedCode,
+    };
+  });
+}
+
+async function updateAdminCredentials({
+  adminUserId = '',
+  currentEmail = '',
+  name,
+  newEmail,
+  currentPassword,
+  newPassword,
+  requireNewPassword = false,
+}) {
+  return withExcelLock(async () => {
+    await ensureInitializedInternal();
+    await _refreshFromCloudOnRead({ forceCheck: true });
+
+    const workbook = new ExcelJS.Workbook();
+    await safeReadFile(workbook);
+    const userSheet = workbook.getWorksheet('Users');
+    if (!userSheet) throw new Error('Users sheet not found');
+
+    const cleanId = String(adminUserId || '').trim();
+    const cleanCurrentEmail = String(currentEmail || '').trim().toLowerCase();
+    let targetRow = null;
+
+    userSheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1 || targetRow) return;
+      const rId = getCellValueString(row.getCell(1)).trim();
+      const rEmail = getCellValueString(row.getCell(3)).trim().toLowerCase();
+      const rRole = getCellValueString(row.getCell(5)).trim().toLowerCase();
+      if (rRole !== 'admin') return;
+      if ((cleanId && rId === cleanId) || (!cleanId && cleanCurrentEmail && rEmail === cleanCurrentEmail)) {
+        targetRow = row;
+      }
+    });
+
+    if (!targetRow) {
+      throw new Error('Administrator account not found');
+    }
+
+    const user = _mapUserRow(targetRow);
+    const isMatch = await bcrypt.compare(String(currentPassword || ''), user.passwordHash);
+    if (!isMatch) {
+      throw new Error('Current password is incorrect.');
+    }
+
+    const oldEmail = user.email.trim().toLowerCase();
+    const targetEmail = (newEmail ? String(newEmail).trim().toLowerCase() : oldEmail);
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      throw new Error('Please provide a valid administrator email address.');
+    }
+
+    if (targetEmail !== oldEmail) {
+      let emailConflict = false;
+      userSheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1 || emailConflict) return;
+        const rId = getCellValueString(row.getCell(1)).trim();
+        const rEmail = getCellValueString(row.getCell(3)).trim().toLowerCase();
+        if (rId !== user.id && rEmail === targetEmail) {
+          emailConflict = true;
+        }
+      });
+      if (emailConflict) {
+        throw new Error('New email address is already in use');
+      }
+    }
+
+    const trimmedNewPassword = typeof newPassword === 'string' ? newPassword : '';
+    if (requireNewPassword && trimmedNewPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters long.');
+    }
+
+    let passwordHashToSave = user.passwordHash;
+    let nextTokenVersion = user.tokenVersion || 1;
+    let passwordUpdated = false;
+
+    if (trimmedNewPassword) {
+      if (trimmedNewPassword.length < 6) {
+        throw new Error('New password must be at least 6 characters long.');
+      }
+      if (trimmedNewPassword === String(currentPassword || '')) {
+        throw new Error('New password must be different from your current password.');
+      }
+      passwordHashToSave = await bcrypt.hash(trimmedNewPassword, 10);
+      nextTokenVersion += 1;
+      passwordUpdated = true;
+    }
+
+    const nameToSave = name && String(name).trim() ? String(name).trim() : user.name;
+
+    targetRow.getCell(2).value = nameToSave;
+    targetRow.getCell(3).value = targetEmail;
+    targetRow.getCell(4).value = passwordHashToSave;
+    if (!getCellValueString(targetRow.getCell(12)) || getCellValueString(targetRow.getCell(12)).toLowerCase() === oldEmail) {
+      targetRow.getCell(12).value = targetEmail;
+    }
+    if (passwordUpdated) {
+      targetRow.getCell(14).value = 'false';
+      targetRow.getCell(20).value = String(nextTokenVersion);
+    }
+
+    if (targetEmail !== oldEmail) {
       const taskSheet = workbook.getWorksheet('Tasks');
       if (taskSheet) {
         taskSheet.eachRow((row, rowNumber) => {
           if (rowNumber === 1) return;
-          if (row.getCell(2).value?.toString().toLowerCase() === currentEmail.trim().toLowerCase()) {
+          if (getCellValueString(row.getCell(2)).toLowerCase() === oldEmail) {
             row.getCell(2).value = targetEmail;
+          }
+          if (getCellValueString(row.getCell(9)).toLowerCase() === oldEmail) {
+            row.getCell(9).value = targetEmail;
           }
         });
       }
+      await syncUserProgressSheet(workbook);
     }
 
     await safeWriteFile(workbook);
 
     return {
       id: user.id,
+      employeeCode: formatEmployeeDisplayCode(user),
       name: nameToSave,
+      username: user.username,
       email: targetEmail,
       role: user.role,
+      department: user.department || 'Management',
+      tokenVersion: nextTokenVersion,
+      passwordUpdated,
     };
   });
 }
@@ -2781,7 +2921,7 @@ async function getEmployeeAccessRequests({ status = 'All', search = '', sort = '
           delete mapped.activationToken;
           items.push({
             ...mapped,
-            employeeCode: `EMP-${mapped.id}`,
+            employeeCode: formatEmployeeDisplayCode(mapped),
             phoneNumber: mapped.contactNumber || '',
             registrationDate: mapped.registrationDate || mapped.joiningDate || '',
           });
@@ -3003,7 +3143,7 @@ async function getUserProgressModules() {
       const hrdProf = empProfileMap[String(user.id)] || {};
       return {
         userId: user.id,
-        employeeCode: `EMP-${user.id}`,
+        employeeCode: formatEmployeeDisplayCode(user),
         employeeCategory: hrdProf.employeeCategory || 'EXPERIENCED',
         reportingManager: hrdProf.reportingManager || '',
         name: user.name,
@@ -6285,7 +6425,7 @@ async function getAllLeaveRequestsExcel({ status, employeeId, leaveType, startDa
         const u = userMetaMap.get(String(rec.employeeId));
         list.push({
           ...rec,
-          employeeCode: `EMP-${rec.employeeId}`,
+          employeeCode: formatEmployeeDisplayCode(u || { id: rec.employeeId, employeeCode: '' }),
           department: u?.department || '',
           position: u?.position || '',
           employeeEmail: u?.email || '',
@@ -6500,7 +6640,7 @@ async function submitLeaveRequestAtomic({ employeeId, leaveType, duration, start
       previousStatus: 'NONE',
       newStatus: 'Pending',
       action: 'SUBMITTED',
-      actionBy: `${empUser.name} (EMP-${empUser.id})`,
+      actionBy: `${empUser.name} (${formatEmployeeDisplayCode(empUser)})`,
       comments: cleanReason,
       balanceImpact: `-${totalDays} day(s) reserved`,
     });
@@ -6877,6 +7017,8 @@ module.exports = {
   verifyPasswordResetToken,
   consumePasswordResetTokenAndUpdatePassword,
   normalizeAccountStatus,
+  formatEmployeeDisplayCode,
+  assignEmployeeCodeOnLogin,
   getUserAuthState,
   getUserTokenVersion,
   getEmployeeAccessRequests,

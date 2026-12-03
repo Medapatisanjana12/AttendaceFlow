@@ -10,6 +10,7 @@ import AdminAttendanceLocationPanel from './AdminAttendanceLocationPanel';
 import AdminLeaveManagementPanel from './AdminLeaveManagementPanel';
 import AdminPerformancePanel from './AdminPerformancePanel';
 import AdminAccessRequestsPanel from './AdminAccessRequestsPanel';
+import PasswordInputField from './PasswordInputField';
 import HrdCategoryFormFields, {
   createEmptyInternDetails,
   createEmptyCompany,
@@ -97,11 +98,13 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
   const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
   const [pendingAccessCount, setPendingAccessCount] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState('password'); // 'password' | 'profile'
   const [adminName, setAdminName] = useState(adminUser?.name || 'System Admin');
-  const [adminEmail, setAdminEmail] = useState(adminUser?.email || 'admin@company.com');
+  const [adminEmail, setAdminEmail] = useState(adminUser?.email || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [profileAuthPassword, setProfileAuthPassword] = useState('');
   const [settingsMsg, setSettingsMsg] = useState({ type: '', text: '' });
   const [isUpdatingCredentials, setIsUpdatingCredentials] = useState(false);
 
@@ -214,7 +217,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
   useEffect(() => {
     if (adminUser) {
       setAdminName(adminUser.name || 'System Admin');
-      setAdminEmail(adminUser.email || 'admin@company.com');
+      setAdminEmail(adminUser.email || '');
     }
   }, [adminUser]);
 
@@ -576,7 +579,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
   const handleDeleteEmployee = async (emp) => {
     const empId = emp.userId || emp.id;
-    const empCode = emp.employeeCode || `EMP-${empId}`;
+    const empCode = emp.employeeCode || 'Pending Login';
     const confirmed = window.confirm(
       `Permanently delete employee "${emp.name}" (${empCode})?\n\nThis will remove their account, HRD profile, attendance records, and uploaded documents. This action cannot be undone.`
     );
@@ -604,46 +607,92 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     }
   };
 
-  const handleUpdateCredentials = async (e) => {
+  const openAccountSettingsModal = (section = 'password') => {
+    setSettingsMsg({ type: '', text: '' });
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setProfileAuthPassword('');
+    setSettingsSection(section);
+    setShowSettings(true);
+  };
+
+  const handleChangeAdminPassword = async (e) => {
     e.preventDefault();
     setSettingsMsg({ type: '', text: '' });
 
     if (!currentPassword) {
-      setSettingsMsg({ type: 'error', text: 'Please enter your current password to authorize changes.' });
+      setSettingsMsg({ type: 'error', text: 'Please enter your current password.' });
       return;
     }
-
-    if (newPassword && newPassword.length < 6) {
+    if (!newPassword || newPassword.length < 6) {
       setSettingsMsg({ type: 'error', text: 'New password must be at least 6 characters long.' });
       return;
     }
-
-    if (newPassword && newPassword !== confirmPassword) {
+    if (newPassword !== confirmPassword) {
       setSettingsMsg({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setSettingsMsg({ type: 'error', text: 'New password must be different from your current password.' });
+      return;
+    }
+
+    setIsUpdatingCredentials(true);
+    try {
+      const res = await axios.post(`${API_BASE_URL}/admin/change-password`, {
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      });
+
+      setSettingsMsg({
+        type: 'success',
+        text: res.data?.message || 'Admin password changed successfully. Your new password is active immediately.',
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      if (onUpdateAdmin && res.data) {
+        onUpdateAdmin(res.data);
+      }
+    } catch (err) {
+      setSettingsMsg({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to change admin password.',
+      });
+    } finally {
+      setIsUpdatingCredentials(false);
+    }
+  };
+
+  const handleUpdateCredentials = async (e) => {
+    e.preventDefault();
+    setSettingsMsg({ type: '', text: '' });
+
+    if (!profileAuthPassword) {
+      setSettingsMsg({ type: 'error', text: 'Please enter your current password to authorize profile changes.' });
       return;
     }
 
     setIsUpdatingCredentials(true);
     try {
       const res = await axios.patch(`${API_BASE_URL}/admin/credentials`, {
-        currentEmail: adminUser?.email || 'admin@company.com',
+        currentEmail: adminUser?.email || '',
         name: adminName,
         newEmail: adminEmail,
-        currentPassword,
-        newPassword: newPassword || undefined,
+        currentPassword: profileAuthPassword,
       });
 
-      setSettingsMsg({ type: 'success', text: 'Admin credentials updated successfully in tasks.xlsx!' });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      setSettingsMsg({ type: 'success', text: 'Administrator profile details updated successfully.' });
+      setProfileAuthPassword('');
       if (onUpdateAdmin) {
         onUpdateAdmin(res.data);
       }
     } catch (err) {
       setSettingsMsg({
         type: 'error',
-        text: err.response?.data?.error || 'Failed to update admin credentials',
+        text: err.response?.data?.error || 'Failed to update admin profile.',
       });
     } finally {
       setIsUpdatingCredentials(false);
@@ -819,10 +868,10 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             <button
               type="button"
               className="btn-sidebar-gear"
-              onClick={() => setShowSettings(true)}
-              title="Change Password & Admin Settings"
+              onClick={() => openAccountSettingsModal('password')}
+              title="Account Settings & Change Password"
             >
-              Settings
+              Account Settings
             </button>
             <button
               type="button"
@@ -862,6 +911,15 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
           <div className="topbar-right">
             <span className="live-pill-tag">Live Sync Active</span>
+            <button
+              type="button"
+              className="btn-secondary-outline"
+              style={{ padding: '8px 14px', fontSize: '13px' }}
+              onClick={() => openAccountSettingsModal('password')}
+              title="Open Admin Account Settings & Password Management"
+            >
+              Account Settings
+            </button>
             <button
               type="button"
               className="btn-topbar-action"
@@ -1368,7 +1426,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
               const filteredEmployees = userModules.filter((m) => {
                 const mDept = (m.department || 'IT').trim();
-                const empCode = (m.employeeCode || `EMP-${m.userId || m.id || ''}`).toLowerCase();
+                const empCode = (m.employeeCode || 'Pending Login').toLowerCase();
                 const deptObj = deptList.find(
                   (d) => d.code.toLowerCase() === mDept.toLowerCase() || d.name.toLowerCase() === mDept.toLowerCase()
                 );
@@ -1494,7 +1552,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                         <tbody>
                           {filteredEmployees.map((m) => {
                             const dept = m.department || 'IT';
-                            const empCode = m.employeeCode || `EMP-${m.userId || m.id || 'N/A'}`;
+                            const empCode = m.employeeCode || 'Pending Login';
                             const statusLabel = m.accountStatus || 'Active';
                             const statusSlug = statusLabel.toLowerCase().replace(/\s+/g, '-');
                             const designation =
@@ -2199,101 +2257,169 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
       )}
 
       {/* =====================================================
-          4. ADMIN CREDENTIALS & SETTINGS MODAL
+          4. ADMIN ACCOUNT SETTINGS & CHANGE PASSWORD MODAL
       ===================================================== */}
       {showSettings && (
         <div className="modal-overlay" onClick={() => setShowSettings(false)}>
           <div className="admin-settings-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h3>Admin Settings & Password</h3>
-                <p>Update administrator login credentials saved in tasks.xlsx</p>
+                <h3>Account Settings</h3>
+                <p>Manage administrator profile details and change your portal password</p>
               </div>
-              <button className="btn-close" onClick={() => setShowSettings(false)}>Cancel</button>
+              <button type="button" className="btn-close" onClick={() => setShowSettings(false)}>
+                Close
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', borderBottom: '1px solid #E2E8F0', paddingBottom: '10px' }}>
+              <button
+                type="button"
+                className={settingsSection === 'password' ? 'btn-primary' : 'btn-secondary-outline'}
+                style={{ width: 'auto', padding: '7px 14px', fontSize: '13px' }}
+                onClick={() => {
+                  setSettingsSection('password');
+                  setSettingsMsg({ type: '', text: '' });
+                }}
+              >
+                Change Password
+              </button>
+              <button
+                type="button"
+                className={settingsSection === 'profile' ? 'btn-primary' : 'btn-secondary-outline'}
+                style={{ width: 'auto', padding: '7px 14px', fontSize: '13px' }}
+                onClick={() => {
+                  setSettingsSection('profile');
+                  setSettingsMsg({ type: '', text: '' });
+                }}
+              >
+                Profile Information
+              </button>
             </div>
 
             {settingsMsg.text && (
-              <div className={`settings-alert ${settingsMsg.type}`}>
+              <div className={`settings-alert ${settingsMsg.type}`} role="status">
                 {settingsMsg.text}
               </div>
             )}
 
-            <form onSubmit={handleUpdateCredentials} className="settings-form">
-              <div className="form-group">
-                <label>Admin Display Name</label>
-                <input
-                  type="text"
-                  required
-                  value={adminName}
-                  onChange={(e) => setAdminName(e.target.value)}
-                  placeholder="e.g. System Admin"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Admin Email (Login ID)</label>
-                <input
-                  type="email"
-                  required
-                  value={adminEmail}
-                  onChange={(e) => setAdminEmail(e.target.value)}
-                  placeholder="e.g. admin@company.com"
-                />
-              </div>
-
-              <div className="form-divider">
-                <span>Security Authorization</span>
-              </div>
-
-              <div className="form-group">
-                <label>Current Password <span className="required-star">*</span></label>
-                <input
-                  type="password"
-                  required
+            {settingsSection === 'password' ? (
+              <form onSubmit={handleChangeAdminPassword} className="settings-form">
+                <PasswordInputField
+                  id="admin-current-password"
+                  groupClassName="form-group"
+                  label="Current Password"
+                  placeholder="Enter your current password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Enter current password to authorize"
-                />
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>New Password (Optional)</label>
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Confirm New Password</label>
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter new password"
-                  />
-                </div>
-              </div>
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-cancel"
-                  onClick={() => setShowSettings(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-save"
+                  autoComplete="current-password"
                   disabled={isUpdatingCredentials}
-                >
-                  {isUpdatingCredentials ? 'Saving Changes...' : 'Save Settings'}
-                </button>
-              </div>
-            </form>
+                  required
+                />
+
+                <PasswordInputField
+                  id="admin-new-password"
+                  groupClassName="form-group"
+                  label="New Password"
+                  placeholder="Minimum 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={6}
+                  disabled={isUpdatingCredentials}
+                  required
+                />
+
+                <PasswordInputField
+                  id="admin-confirm-password"
+                  groupClassName="form-group"
+                  label="Confirm New Password"
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={6}
+                  disabled={isUpdatingCredentials}
+                  required
+                />
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-cancel"
+                    onClick={() => setShowSettings(false)}
+                    disabled={isUpdatingCredentials}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-save"
+                    disabled={isUpdatingCredentials}
+                  >
+                    {isUpdatingCredentials ? 'Updating Password...' : 'Change Password'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleUpdateCredentials} className="settings-form">
+                <div className="form-group">
+                  <label htmlFor="admin-display-name">Admin Display Name</label>
+                  <input
+                    id="admin-display-name"
+                    type="text"
+                    required
+                    value={adminName}
+                    onChange={(e) => setAdminName(e.target.value)}
+                    placeholder="e.g. System Administrator"
+                    disabled={isUpdatingCredentials}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="admin-login-email">Admin Email (Login ID)</label>
+                  <input
+                    id="admin-login-email"
+                    type="email"
+                    required
+                    value={adminEmail}
+                    onChange={(e) => setAdminEmail(e.target.value)}
+                    placeholder="e.g. admin@workly.com"
+                    disabled={isUpdatingCredentials}
+                  />
+                </div>
+
+                <PasswordInputField
+                  id="admin-profile-auth-password"
+                  groupClassName="form-group"
+                  label="Current Password (Required to Confirm)"
+                  placeholder="Enter current password to save profile"
+                  value={profileAuthPassword}
+                  onChange={(e) => setProfileAuthPassword(e.target.value)}
+                  autoComplete="current-password"
+                  disabled={isUpdatingCredentials}
+                  required
+                />
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn-cancel"
+                    onClick={() => setShowSettings(false)}
+                    disabled={isUpdatingCredentials}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-save"
+                    disabled={isUpdatingCredentials}
+                  >
+                    {isUpdatingCredentials ? 'Saving Profile...' : 'Save Profile'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

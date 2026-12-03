@@ -1,70 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
-
-function EyeIcon({ open }) {
-  if (open) {
-    return (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-        <line x1="1" y1="1" x2="23" y2="23" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function PasswordInputField({
-  label,
-  labelRight = null,
-  value,
-  onChange,
-  placeholder = '••••••••',
-  required = true,
-  minLength,
-  disabled = false,
-  autoComplete,
-}) {
-  const [showPassword, setShowPassword] = useState(false);
-
-  return (
-    <div className="input-group">
-      <div className="auth-label-row">
-        <label>{label}</label>
-        {labelRight}
-      </div>
-      <div className="password-input-wrapper">
-        <input
-          type={showPassword ? 'text' : 'password'}
-          className="password-input-with-toggle"
-          placeholder={placeholder}
-          value={value}
-          onChange={onChange}
-          required={required}
-          minLength={minLength}
-          disabled={disabled}
-          autoComplete={autoComplete}
-        />
-        <button
-          type="button"
-          className="password-toggle-btn"
-          onClick={() => setShowPassword((prev) => !prev)}
-          aria-label={showPassword ? 'Hide password' : 'Show password'}
-          title={showPassword ? 'Hide password' : 'Show password'}
-          disabled={disabled}
-        >
-          <EyeIcon open={showPassword} />
-        </button>
-      </div>
-    </div>
-  );
-}
+import PasswordInputField from './PasswordInputField';
 
 export default function AuthModal({
   isOpen,
@@ -749,7 +686,7 @@ export default function AuthModal({
                   type={adminOnly || isRegisterMode ? 'email' : 'text'}
                   placeholder={
                     adminOnly
-                      ? 'admin@company.com'
+                      ? 'admin@workly.com'
                       : isRegisterMode
                       ? 'alex@company.com'
                       : 'alex.rivera or alex@company.com'
@@ -800,7 +737,7 @@ export default function AuthModal({
 
             {adminOnly ? (
               <div className="demo-hint auth-modal-hint">
-                <span>Demo Admin:</span> <strong>admin@company.com</strong> / <strong>admin123</strong>
+                <span>Administrator Access:</span> Sign in with your verified administrator email and password.
               </div>
             ) : !isRegisterMode ? (
               <div className="demo-hint auth-modal-hint">

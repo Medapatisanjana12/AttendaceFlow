@@ -148,8 +148,14 @@ export default function App() {
   const route = matchRoute(currentPath);
 
   // Enforce route guards, protected route redirects & login modal prompts
+  // IMPORTANT: Public root `/` ALWAYS renders the Landing Page without automatic dashboard redirects.
   useEffect(() => {
     if (restoringSession || resetToken) return;
+
+    if (route.kind === 'public') {
+      setIsAuthModalOpen(false);
+      return;
+    }
 
     if (!currentUser) {
       if (route.kind === 'admin' || route.kind === 'employee') {
@@ -162,23 +168,35 @@ export default function App() {
       } else if (route.kind === 'login') {
         setAuthModalPortal(route.portal);
         setAdminOnly(Boolean(route.adminOnly));
-        setInitialRegisterMode(false);
+        setInitialRegisterMode(Boolean(route.registerMode));
         setIsAuthModalOpen(true);
       }
       return;
     }
 
-    // Authenticated role-based route protection
-    if (currentUser.role === 'admin') {
-      if (route.kind === 'employee' || route.kind === 'login' || (route.kind === 'public' && route.path === '/')) {
+    // Authenticated role-based route protection & dedicated portal login handling
+    if (route.kind === 'login') {
+      if (currentUser.role === 'admin' && route.portal === 'admin') {
         navigateTo('/admin/dashboard', { replace: true });
+        return;
       }
-    } else if (currentUser.role === 'user') {
-      if (route.kind === 'admin' || route.kind === 'login' || (route.kind === 'public' && route.path === '/')) {
-        navigateTo('/employee/assigned-tasks', { replace: true });
+      if (currentUser.role === 'user' && route.portal === 'user' && !route.registerMode) {
+        navigateTo('/user/dashboard', { replace: true });
+        return;
       }
+      setAuthModalPortal(route.portal);
+      setAdminOnly(Boolean(route.adminOnly));
+      setInitialRegisterMode(Boolean(route.registerMode));
+      setIsAuthModalOpen(true);
+      return;
     }
-  }, [restoringSession, currentUser, route.kind, route.path, resetToken]);
+
+    if (currentUser.role === 'admin' && route.kind === 'employee') {
+      navigateTo('/admin/dashboard', { replace: true });
+    } else if (currentUser.role === 'user' && route.kind === 'admin') {
+      navigateTo('/user/dashboard', { replace: true });
+    }
+  }, [restoringSession, currentUser, route.kind, route.path, route.portal, route.adminOnly, route.registerMode, resetToken]);
 
   const handleCloseReset = () => {
     setResetToken('');
@@ -219,20 +237,31 @@ export default function App() {
       }
     }
 
-    navigateTo(user?.role === 'admin' ? '/admin/dashboard' : '/employee/assigned-tasks', { replace: true });
+    navigateTo(user?.role === 'admin' ? '/admin/dashboard' : '/user/dashboard', { replace: true });
   };
 
   const handleOpenAuth = (portal = 'user', isOnlyAdmin = false, isRegister = false) => {
     const isAdm = isOnlyAdmin || portal === 'admin';
+    if (isAdm && currentUser?.role === 'admin') {
+      navigateTo('/admin/dashboard');
+      return;
+    }
+    if (!isAdm && !isRegister && currentUser?.role === 'user') {
+      navigateTo('/user/dashboard');
+      return;
+    }
+
+    const targetPath = isAdm ? '/admin/login' : isRegister ? '/register' : '/login';
     setAuthModalPortal(isAdm ? 'admin' : portal);
     setAdminOnly(isAdm);
-    setInitialRegisterMode(isRegister);
+    setInitialRegisterMode(Boolean(isRegister));
     setIsAuthModalOpen(true);
+    navigateTo(targetPath);
   };
 
   const handleCloseAuth = () => {
     setIsAuthModalOpen(false);
-    if (!currentUser && (route.kind === 'admin' || route.kind === 'employee' || route.kind === 'login')) {
+    if (route.kind === 'login' || (!currentUser && (route.kind === 'admin' || route.kind === 'employee'))) {
       navigateTo('/', { replace: true });
     }
   };
@@ -257,7 +286,7 @@ export default function App() {
     }
   }, [currentUser, restoringSession]);
 
-  if (restoringSession) {
+  if (restoringSession && (route.kind === 'admin' || route.kind === 'employee')) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F8FAFC', color: '#242052', fontWeight: '600' }}>
         Restoring secure session...
@@ -268,7 +297,7 @@ export default function App() {
   if (resetToken) {
     return (
       <>
-        <LandingPage onOpenAuth={handleOpenAuth} />
+        <LandingPage onOpenAuth={handleOpenAuth} currentUser={currentUser} onLogout={handleLogout} />
         <AuthModal
           isOpen={true}
           onClose={handleCloseReset}
@@ -288,7 +317,7 @@ export default function App() {
       currentUser?.role === 'admin'
         ? '/admin/dashboard'
         : currentUser?.role === 'user'
-          ? '/employee/assigned-tasks'
+          ? '/user/dashboard'
           : '/';
     return (
       <NotFoundView
@@ -300,35 +329,39 @@ export default function App() {
     );
   }
 
-  if (currentUser?.role === 'admin') {
+  if (currentUser?.role === 'admin' && route.kind === 'admin') {
     return (
       <AdminDashboard
         adminUser={currentUser}
         onUpdateAdmin={(updated) => {
-          setCurrentUser((prev) => ({ ...prev, ...updated }));
+          if (updated?.token) {
+            localStorage.setItem(AUTH_TOKEN_KEY, updated.token);
+            axios.defaults.headers.common['Authorization'] = `Bearer ${updated.token}`;
+          }
+          setCurrentUser((prev) => ({ ...prev, ...(updated?.user || updated), ...(updated?.token ? { token: updated.token } : {}) }));
         }}
         onLogout={handleLogout}
-        routeTab={route.kind === 'admin' ? route.tab : 'dashboard'}
+        routeTab={route.tab || 'dashboard'}
         onNavigateTab={(tab) => navigateTo(ADMIN_TAB_PATHS[tab] || '/admin/dashboard')}
       />
     );
   }
 
-  if (currentUser?.role === 'user') {
+  if (currentUser?.role === 'user' && route.kind === 'employee') {
     return (
       <UserDashboard
         userEmail={currentUser.email}
         currentUser={currentUser}
         onLogout={handleLogout}
-        routeTab={route.kind === 'employee' ? route.tab : 'tasks'}
-        onNavigateSection={(sec) => navigateTo(EMPLOYEE_TAB_PATHS[sec] || '/employee/assigned-tasks')}
+        routeTab={route.tab || 'tasks'}
+        onNavigateSection={(sec) => navigateTo(EMPLOYEE_TAB_PATHS[sec] || '/user/dashboard')}
       />
     );
   }
 
   return (
     <>
-      <LandingPage onOpenAuth={handleOpenAuth} />
+      <LandingPage onOpenAuth={handleOpenAuth} currentUser={currentUser} onLogout={handleLogout} />
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={handleCloseAuth}

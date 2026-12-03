@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function LandingPage({ onOpenAuth }) {
+export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }) {
   const scrollToSection = (id) => {
     const el = document.getElementById(id);
     if (el) {
@@ -39,20 +39,76 @@ export default function LandingPage({ onOpenAuth }) {
           </nav>
 
           <div className="saas-nav-actions">
-            <button
-              type="button"
-              className="saas-btn-text"
-              onClick={() => onOpenAuth('admin', true, false)}
-            >
-              Admin Portal
-            </button>
-            <button
-              type="button"
-              className="saas-btn-primary"
-              onClick={() => onOpenAuth('user', false, false)}
-            >
-              Sign In
-            </button>
+            {currentUser?.role === 'admin' ? (
+              <>
+                <button
+                  type="button"
+                  className="saas-btn-primary"
+                  onClick={() => onOpenAuth('admin', true, false)}
+                >
+                  Open Admin Dashboard
+                </button>
+                <button
+                  type="button"
+                  className="saas-btn-text"
+                  onClick={() => onOpenAuth('user', false, false)}
+                >
+                  User Login
+                </button>
+                {onLogout && (
+                  <button
+                    type="button"
+                    className="saas-btn-text"
+                    onClick={onLogout}
+                  >
+                    Sign Out
+                  </button>
+                )}
+              </>
+            ) : currentUser?.role === 'user' ? (
+              <>
+                <button
+                  type="button"
+                  className="saas-btn-text"
+                  onClick={() => onOpenAuth('admin', true, false)}
+                >
+                  Admin Portal
+                </button>
+                <button
+                  type="button"
+                  className="saas-btn-primary"
+                  onClick={() => onOpenAuth('user', false, false)}
+                >
+                  Open Employee Portal
+                </button>
+                {onLogout && (
+                  <button
+                    type="button"
+                    className="saas-btn-text"
+                    onClick={onLogout}
+                  >
+                    Sign Out
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="saas-btn-text"
+                  onClick={() => onOpenAuth('admin', true, false)}
+                >
+                  Admin Portal
+                </button>
+                <button
+                  type="button"
+                  className="saas-btn-primary"
+                  onClick={() => onOpenAuth('user', false, false)}
+                >
+                  Sign In
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
