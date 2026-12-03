@@ -2248,7 +2248,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                   className="btn-save"
                   disabled={isAddingEmp || isUploadingResume}
                 >
-                  {isAddingEmp ? 'Sending Activation Mail...' : 'Send Activation Mail'}
+                  {isAddingEmp ? 'Adding Member...' : 'Add New Member'}
                 </button>
               </div>
             </form>

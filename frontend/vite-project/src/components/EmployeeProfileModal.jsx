@@ -2,6 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API_BASE_URL, BACKEND_URL } from '../config';
 import { formatFileSize, formatDate, getFileTypeBadge } from './AttachmentManager';
+import HrdCategoryFormFields, {
+  createEmptyInternDetails,
+  createEmptyCompany,
+  createDefaultReferences,
+} from './HrdCategoryFormFields';
 
 export default function EmployeeProfileModal({
   isOpen,
@@ -50,10 +55,23 @@ export default function EmployeeProfileModal({
   const [actionMsg, setActionMsg] = useState({ type: '', text: '' });
   const [statusUpdating, setStatusUpdating] = useState(false);
 
+  // Admin Edit Profile State (unlocks full employee details after login approval)
+  const [empOverride, setEmpOverride] = useState(null);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editCategory, setEditCategory] = useState('EXPERIENCED');
+  const [editEmployeeDetails, setEditEmployeeDetails] = useState({});
+  const [editPersonalDetails, setEditPersonalDetails] = useState({});
+  const [editInternDetails, setEditInternDetails] = useState(createEmptyInternDetails('IT'));
+  const [editPrevCompanies, setEditPrevCompanies] = useState([createEmptyCompany()]);
+  const [editReferences, setEditReferences] = useState(createDefaultReferences());
+
   useEffect(() => {
     if (isOpen && employee) {
       setActiveTab(initialTab || 'personal');
       setSelectedDeptCode(employee.department || 'IT');
+      setEmpOverride(null);
+      setIsEditingProfile(false);
       setActionMsg({ type: '', text: '' });
       setUploadMsg({ type: '', text: '' });
       fetchDocuments();
@@ -128,8 +146,110 @@ export default function EmployeeProfileModal({
 
   if (!isOpen || !employee) return null;
 
-  const empId = employee.userId || employee.id;
-  const empInitials = (employee.name || 'EM').slice(0, 2).toUpperCase();
+  const empDisplay = { ...employee, ...(empOverride || {}) };
+  const empId = empDisplay.userId || empDisplay.id;
+  const empInitials = (empDisplay.name || 'EM').slice(0, 2).toUpperCase();
+  const isApprovedEmployee = ['active', 'approved'].includes(
+    String(empDisplay.accountStatus || 'Active').trim().toLowerCase()
+  );
+
+  const openEditProfileMode = () => {
+    const activeCat = categoryProfile?.employeeCategory || empDisplay.employeeCategory || 'EXPERIENCED';
+    const basePersonal = categoryProfile?.personalDetails || {};
+    const baseIntern = categoryProfile?.internDetails || {};
+    const baseCompanies = Array.isArray(categoryProfile?.previousCompanies) && categoryProfile.previousCompanies.length > 0
+      ? categoryProfile.previousCompanies
+      : [createEmptyCompany()];
+    const existingRefs = Array.isArray(categoryProfile?.professionalReferences) ? categoryProfile.professionalReferences : [];
+    const baseRefs =
+      existingRefs.length >= 2
+        ? existingRefs
+        : [...existingRefs, ...createDefaultReferences()].slice(0, 2);
+
+    setEditCategory(activeCat);
+    setEditEmployeeDetails({
+      name: empDisplay.name || '',
+      department: empDisplay.department || 'IT',
+      position: empDisplay.position || '',
+      contactNumber: empDisplay.contactNumber || basePersonal.contactNumber || '',
+      joiningDate: basePersonal.dateOfJoining || empDisplay.joiningDate || '',
+    });
+    setEditPersonalDetails({
+      ...basePersonal,
+      personalEmail: empDisplay.personalEmail || empDisplay.email || '',
+      currentAddress: basePersonal.currentAddress || basePersonal.residentialAddress || '',
+      permanentAddress: basePersonal.permanentAddress || basePersonal.residentialAddress || '',
+      reportingManager: basePersonal.reportingManager || empDisplay.reportingManager || '',
+    });
+    setEditInternDetails({
+      ...createEmptyInternDetails(empDisplay.department || 'IT'),
+      ...baseIntern,
+      assignedDepartment: baseIntern.assignedDepartment || empDisplay.department || 'IT',
+      internshipStartDate: baseIntern.internshipStartDate || empDisplay.joiningDate || '',
+    });
+    setEditPrevCompanies(baseCompanies);
+    setEditReferences(baseRefs);
+    setActionMsg({ type: '', text: '' });
+    setIsEditingProfile(true);
+  };
+
+  const handleSaveEmployeeProfile = async (e) => {
+    e.preventDefault();
+    if (!editEmployeeDetails.name || !editEmployeeDetails.name.trim()) {
+      setActionMsg({ type: 'error', text: 'Employee name is required.' });
+      return;
+    }
+
+    try {
+      setSavingProfile(true);
+      setActionMsg({ type: '', text: '' });
+      const res = await axios.put(`${API_BASE_URL}/hrd/employees/${empId}/category-profile`, {
+        employeeCategory: editCategory,
+        employeeDetails: editEmployeeDetails,
+        personalDetails: {
+          ...editPersonalDetails,
+          residentialAddress:
+            editPersonalDetails.currentAddress ||
+            editPersonalDetails.permanentAddress ||
+            editPersonalDetails.residentialAddress ||
+            '',
+        },
+        internDetails: editCategory === 'INTERN' ? editInternDetails : {},
+        previousCompanies: editCategory === 'EXPERIENCED' ? editPrevCompanies : [],
+        professionalReferences: editCategory === 'EXPERIENCED' ? editReferences : [],
+        requireFullCategoryFields: false,
+      });
+
+      const saved = res.data?.profile || null;
+      if (saved) {
+        setCategoryProfile(saved);
+        setEmpOverride({
+          name: saved.name || editEmployeeDetails.name.trim(),
+          department: saved.department || editEmployeeDetails.department,
+          position: saved.position ?? editEmployeeDetails.position,
+          contactNumber: saved.contactNumber ?? editEmployeeDetails.contactNumber,
+          personalEmail: saved.personalEmail || editPersonalDetails.personalEmail || empDisplay.personalEmail,
+          joiningDate: saved.joiningDate || editEmployeeDetails.joiningDate,
+          employeeCategory: saved.employeeCategory || editCategory,
+          reportingManager: saved.personalDetails?.reportingManager || editPersonalDetails.reportingManager || '',
+        });
+        setSelectedDeptCode(saved.department || editEmployeeDetails.department || 'IT');
+      }
+
+      setIsEditingProfile(false);
+      setActionMsg({ type: 'success', text: 'Employee profile details updated successfully.' });
+      fetchProfileSummary();
+      fetchAuditLogs();
+      if (onEmployeeUpdated) onEmployeeUpdated();
+    } catch (err) {
+      setActionMsg({
+        type: 'error',
+        text: err.response?.data?.error || 'Failed to save employee profile details.',
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   // Document type options based on the 5 HRD categories
   const getDocumentTypeOptions = (category) => {
@@ -416,37 +536,49 @@ export default function EmployeeProfileModal({
             <div className="emp-avatar-large">{empInitials}</div>
             <div className="emp-header-titles">
               <div className="emp-name-badge-row">
-                <h2 className="emp-header-name">{employee.name}</h2>
+                <h2 className="emp-header-name">{empDisplay.name}</h2>
                 <span className={`emp-category-badge ${isIntern ? 'intern' : 'experienced'}`}>
                   {isIntern ? 'Intern' : 'Experienced'}
                 </span>
-                <span className={`emp-status-badge ${(employee.accountStatus || 'Active').toLowerCase()}`}>
-                  {employee.accountStatus || 'Active'}
+                <span className={`emp-status-badge ${(empDisplay.accountStatus || 'Active').toLowerCase().replace(/\s+/g, '-')}`}>
+                  {empDisplay.accountStatus || 'Active'}
                 </span>
-                <span className={`dept-badge ${(employee.department || 'IT').toLowerCase()}`}>
-                  {employee.department || 'IT'}
+                <span className={`dept-badge ${(empDisplay.department || 'IT').toLowerCase()}`}>
+                  {empDisplay.department || 'IT'}
                 </span>
               </div>
               <div className="emp-header-meta">
                 <span className="emp-role-tag">{employeeCode}</span>
                 <span className="meta-sep">•</span>
-                <span className="emp-role-tag">{employee.position || 'Team Specialist'}</span>
+                <span className="emp-role-tag">{empDisplay.position || 'Team Specialist'}</span>
                 <span className="meta-sep">•</span>
-                <span className="emp-contact-item" title={employee.email}>
+                <span className="emp-contact-item" title={empDisplay.email}>
                   <span className="contact-label">Official:</span>
-                  <span className="contact-val">{employee.email}</span>
+                  <span className="contact-val">{empDisplay.email}</span>
                 </span>
                 <span className="meta-sep">•</span>
-                <span className="emp-contact-item" title={employee.personalEmail || employee.email}>
+                <span className="emp-contact-item" title={empDisplay.personalEmail || empDisplay.email}>
                   <span className="contact-label">Personal:</span>
-                  <span className="contact-val highlight-personal">{employee.personalEmail || employee.email}</span>
+                  <span className="contact-val highlight-personal">{empDisplay.personalEmail || empDisplay.email}</span>
                 </span>
               </div>
             </div>
           </div>
-          <button className="btn-close-profile" onClick={onClose} title="Close Profile Modal" aria-label="Close">
-            Close
-          </button>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {isApprovedEmployee && (
+              <button
+                type="button"
+                className={isEditingProfile ? 'btn-secondary-outline' : 'btn-primary'}
+                style={{ width: 'auto', padding: '8px 14px', fontSize: '13px' }}
+                onClick={() => (isEditingProfile ? setIsEditingProfile(false) : openEditProfileMode())}
+              >
+                {isEditingProfile ? 'Cancel Edit' : 'Edit Profile'}
+              </button>
+            )}
+            <button type="button" className="btn-close-profile" onClick={onClose} title="Close Profile Modal" aria-label="Close">
+              Close
+            </button>
+          </div>
         </div>
 
         {/* 2. STICKY TAB NAVIGATION (CATEGORY-AWARE, CLEAN TEXT) */}
@@ -477,13 +609,133 @@ export default function EmployeeProfileModal({
             </div>
           )}
 
+          {/* EDIT EMPLOYEE PROFILE FORM (UNIFIED HRD & CORE DETAILS) */}
+          {isEditingProfile ? (
+            <form onSubmit={handleSaveEmployeeProfile} className="settings-form">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  padding: '12px 14px',
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '8px',
+                  marginBottom: '12px',
+                }}
+              >
+                <div>
+                  <strong style={{ display: 'block', fontSize: '14px', color: '#0F172A' }}>
+                    Edit Employee Profile — {empDisplay.name} ({employeeCode})
+                  </strong>
+                  <span style={{ fontSize: '12px', color: '#64748B' }}>
+                    Enter or update personal, employment, classification, and HRD onboarding details.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary-outline"
+                  style={{ padding: '6px 12px', fontSize: '12px' }}
+                  onClick={() => setIsEditingProfile(false)}
+                >
+                  Back to View
+                </button>
+              </div>
+
+              <div className="form-row">
+                <div className="form-group">
+                  <label htmlFor="edit-emp-personal-email">Personal Email Address</label>
+                  <input
+                    id="edit-emp-personal-email"
+                    type="email"
+                    value={editPersonalDetails.personalEmail || ''}
+                    onChange={(e) => setEditPersonalDetails((p) => ({ ...p, personalEmail: e.target.value }))}
+                    placeholder="e.g. employee.personal@gmail.com"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="edit-emp-reporting-manager">Reporting Manager</label>
+                  <input
+                    id="edit-emp-reporting-manager"
+                    type="text"
+                    value={editPersonalDetails.reportingManager || ''}
+                    onChange={(e) => setEditPersonalDetails((p) => ({ ...p, reportingManager: e.target.value }))}
+                    placeholder="e.g. Head of Engineering"
+                  />
+                </div>
+              </div>
+
+              <HrdCategoryFormFields
+                employeeCategory={editCategory}
+                onCategoryChange={(cat) => {
+                  setEditCategory(cat);
+                  if (cat === 'INTERN') {
+                    setEditInternDetails((p) => ({
+                      ...p,
+                      assignedDepartment: p.assignedDepartment || editEmployeeDetails.department || 'IT',
+                    }));
+                  }
+                }}
+                personalDetails={editPersonalDetails}
+                onPersonalChange={setEditPersonalDetails}
+                employeeDetails={editEmployeeDetails}
+                onEmployeeChange={setEditEmployeeDetails}
+                internDetails={editInternDetails}
+                onInternChange={setEditInternDetails}
+                previousCompanies={editPrevCompanies}
+                onPreviousCompaniesChange={setEditPrevCompanies}
+                professionalReferences={editReferences}
+                onReferencesChange={setEditReferences}
+                departments={departments}
+                requireFields={false}
+              />
+
+              <div className="modal-actions" style={{ marginTop: '16px' }}>
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => setIsEditingProfile(false)}
+                  disabled={savingProfile}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-save"
+                  disabled={savingProfile}
+                >
+                  {savingProfile ? 'Saving Profile...' : 'Save Profile Details'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
           {/* TAB 1: PERSONAL DETAILS */}
           {activeTab === 'personal' && (
             <div className="emp-tab-pane">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+                <span style={{ fontSize: '12.5px', color: '#64748B' }}>
+                  {isApprovedEmployee
+                    ? 'Account approved — you can complete or update employee details anytime.'
+                    : 'Approve this employee login in Access Requests or Employment Details to unlock profile editing.'}
+                </span>
+                {isApprovedEmployee && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ width: 'auto', padding: '7px 14px', fontSize: '12.5px' }}
+                    onClick={openEditProfileMode}
+                  >
+                    Edit Profile
+                  </button>
+                )}
+              </div>
               <div className="emp-info-grid">
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Full Legal Name</span>
-                  <div className="emp-info-card-value">{employee.name}</div>
+                  <div className="emp-info-card-value">{empDisplay.name}</div>
                 </div>
 
                 <div className="emp-info-card">
@@ -498,14 +750,14 @@ export default function EmployeeProfileModal({
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Personal Email Address</span>
                   <div className="emp-info-card-value text-accent-bold">
-                    {employee.personalEmail || employee.email}
+                    {empDisplay.personalEmail || empDisplay.email}
                   </div>
                 </div>
 
                 <div className="emp-info-card">
                   <span className="emp-info-card-label">Phone / Contact Number</span>
                   <div className="emp-info-card-value">
-                    {employee.contactNumber || '— Not provided —'}
+                    {empDisplay.contactNumber || '— Not provided —'}
                   </div>
                 </div>
 
@@ -1301,6 +1553,8 @@ export default function EmployeeProfileModal({
                 )}
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
 

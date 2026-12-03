@@ -361,12 +361,24 @@ class HrdProfileService {
       requireFullCategoryFields,
     });
 
-    if (employeeDetails.contactNumber || personalDetails.contactNumber || personalDetails.personalEmail || employeeDetails.department || employeeDetails.position || employeeDetails.joiningDate) {
+    const cleanName = employeeDetails.name ? String(employeeDetails.name).trim() : '';
+    const cleanContact = employeeDetails.contactNumber !== undefined ? employeeDetails.contactNumber : personalDetails.contactNumber;
+    const cleanPersonalEmail = personalDetails.personalEmail !== undefined ? personalDetails.personalEmail : employeeDetails.personalEmail;
+
+    if (
+      cleanName ||
+      cleanContact !== undefined ||
+      cleanPersonalEmail ||
+      employeeDetails.department ||
+      employeeDetails.position !== undefined ||
+      employeeDetails.joiningDate
+    ) {
       await updateUser(empId, {
-        ...((employeeDetails.contactNumber || personalDetails.contactNumber) ? { contactNumber: String(employeeDetails.contactNumber || personalDetails.contactNumber).trim() } : {}),
-        ...(personalDetails.personalEmail ? { personalEmail: String(personalDetails.personalEmail).trim().toLowerCase() } : {}),
+        ...(cleanName ? { name: cleanName } : {}),
+        ...(cleanContact !== undefined ? { contactNumber: String(cleanContact || '').trim() } : {}),
+        ...(cleanPersonalEmail ? { personalEmail: String(cleanPersonalEmail).trim().toLowerCase() } : {}),
         ...(employeeDetails.department ? { department: employeeDetails.department } : {}),
-        ...(employeeDetails.position !== undefined ? { position: employeeDetails.position } : {}),
+        ...(employeeDetails.position !== undefined ? { position: String(employeeDetails.position || '').trim() } : {}),
         ...(employeeDetails.joiningDate ? { joiningDate: employeeDetails.joiningDate } : {}),
       });
     }
