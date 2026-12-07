@@ -13837,23 +13837,25 @@ tbody tr.admin-task-row .note-bubble {
 }
 
 .workly-logo-frame.theme-light {
-  border: 1px solid rgba(36, 32, 82, 0.12);
-  box-shadow: 0 3px 10px rgba(36, 32, 82, 0.1);
+  border: none;
+  box-shadow: none;
+  background: transparent;
 }
 
 .workly-logo-frame.theme-dark {
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: transparent;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.96);
+  padding: 4px 7px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
 }
 
 .workly-logo-img {
   display: block;
   height: 100%;
   width: auto;
-  aspect-ratio: 349 / 238;
+  aspect-ratio: 229 / 175;
   object-fit: contain;
-  border-radius: 9px;
+  border-radius: 6px;
 }
 
 /* Responsive Frame Heights across Portals */

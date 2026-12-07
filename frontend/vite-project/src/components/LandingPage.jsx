@@ -148,9 +148,9 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.42, delay: 0.06, ease: WORKLY_EASE }}
           >
-            Manage Tasks. <br />
-            Track Progress. <br />
-            <span className="gradient-highlight">Work Smarter.</span>
+            {/* Manage Tasks. <br />
+            Track Progress. <br /> */}
+            <span className="gradient-highlight">Manage - Track - Work Smarter</span>
           </motion.h1>
 
           {/* Supporting Description */}
