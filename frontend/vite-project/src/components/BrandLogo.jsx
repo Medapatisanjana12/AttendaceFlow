@@ -4,7 +4,7 @@ export const COMPANY_LOGO_SRC = '/assets/company-logo.png';
 
 /**
  * Reusable official AIMV brand logo component.
- * Preserves the exact original logo asset, aspect ratio (229:175), and quality across all viewports.
+ * Preserves the exact original logo asset, aspect ratio (281:239), and quality across all viewports.
  */
 export default function BrandLogo({
   variant = 'landing', // 'landing' | 'footer' | 'auth' | 'sidebar' | 'mobile-header' | 'mobile-topbar'
@@ -23,8 +23,8 @@ export default function BrandLogo({
         <img
           src={COMPANY_LOGO_SRC}
           alt="AIMV official logo"
-          width={229}
-          height={175}
+          width={281}
+          height={239}
           className="workly-logo-img"
           loading="eager"
           decoding="async"
