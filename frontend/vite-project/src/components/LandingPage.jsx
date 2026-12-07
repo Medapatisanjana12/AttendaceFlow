@@ -22,7 +22,7 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
           <BrandLogo
             variant="landing"
             theme="light"
-            title="Workly"
+            title="AIMV"
             badge="SaaS Platform"
             href="/"
             className="saas-nav-brand"
@@ -277,7 +277,7 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
                     <circle cx="11" cy="11" r="8"></circle>
                     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                   </svg>
-                  <span>workly.internal/app/dashboard</span>
+                  <span>aimv.internal/app/dashboard</span>
                 </div>
                 <div className="mockup-sync-status">
                   <span className="sync-pulse" />
@@ -465,7 +465,7 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
         <div className="saas-section-container">
           <FadeInView className="saas-section-heading">
             <span className="saas-section-tag">STREAMLINED WORKFLOW</span>
-            <h2>How Workly Powers Daily Collaboration</h2>
+            <h2>How AIMV Powers Daily Collaboration</h2>
             <p>From initial brief to final verified delivery and progress tracking.</p>
           </FadeInView>
 
@@ -554,7 +554,7 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
             <BrandLogo
               variant="footer"
               theme="dark"
-              title="Workly"
+              title="AIMV"
               href="/"
               className="footer-logo"
               onClick={(e) => {
@@ -593,7 +593,7 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
         </div>
 
         <div className="saas-footer-bottom">
-          <span>&copy; {new Date().getFullYear()} Workly SaaS. All rights reserved.</span>
+          <span>&copy; {new Date().getFullYear()} AIMV. All rights reserved.</span>
           <span>Powered by AIMarkvent</span>
         </div>
       </footer>

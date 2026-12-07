@@ -507,7 +507,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           <BrandLogo
             variant="mobile-header"
             theme="dark"
-            title="Workly"
+            title="AIMV"
             badge="Employee Workspace"
             className="emp-mobile-brand"
             onClick={() => setActiveSection('tasks')}
@@ -529,7 +529,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           <BrandLogo
             variant="sidebar"
             theme="dark"
-            title="Workly"
+            title="AIMV"
             badge="AI Markvent"
             className="emp-brand-row"
             onClick={() => {

@@ -202,7 +202,7 @@ export default function AuthModal({
           setCurrentTempPassword(password);
           setMustResetPassword(true);
           setError('');
-          setSuccessMsg('Welcome to Workly! Because this is your first login, please set a new secure permanent password.');
+          setSuccessMsg('Welcome to AIMV! Because this is your first login, please set a new secure permanent password.');
           setIsSubmitting(false);
           return;
         }
@@ -377,7 +377,7 @@ export default function AuthModal({
 
         {/* Modal Brand Header */}
         <div className="auth-modal-header">
-          <BrandLogo variant="auth" theme="light" title="Workly" className="auth-modal-logo" />
+          <BrandLogo variant="auth" theme="light" title="AIMV" className="auth-modal-logo" />
           <span className="auth-modal-badge">
             {viewMode === 'reset'
               ? 'Password Recovery'
@@ -393,7 +393,7 @@ export default function AuthModal({
               <span className="first-login-pill">First-Time Account Setup</span>
               <h2>Set Permanent Password</h2>
               <p className="subtitle">
-                Welcome to Workly{tempUser?.name ? `, ${tempUser.name}` : ''}! For security, please replace your temporary password with a new permanent password to access your dashboard.
+                Welcome to AIMV{tempUser?.name ? `, ${tempUser.name}` : ''}! For security, please replace your temporary password with a new permanent password to access your dashboard.
               </p>
             </div>
 
@@ -728,7 +728,7 @@ export default function AuthModal({
                   type={adminOnly || isRegisterMode ? 'email' : 'text'}
                   placeholder={
                     adminOnly
-                      ? 'admin@workly.com'
+                      ? 'admin@aimv.com'
                       : isRegisterMode
                       ? 'alex@company.com'
                       : 'alex.rivera or alex@company.com'

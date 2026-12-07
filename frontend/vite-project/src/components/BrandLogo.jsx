@@ -1,30 +1,30 @@
 import React from 'react';
 
-export const COMPANY_LOGO_SRC = '/assets/company-logo.jpg';
+export const COMPANY_LOGO_SRC = '/assets/company-logo.png';
 
 /**
- * Reusable official AI Markvent / Workly brand logo component.
- * Preserves the exact original logo asset, aspect ratio (335:597), and quality across all viewports.
+ * Reusable official AIMV brand logo component.
+ * Preserves the exact original logo asset, aspect ratio (126:109), and quality across all viewports.
  */
 export default function BrandLogo({
   variant = 'landing', // 'landing' | 'footer' | 'auth' | 'sidebar' | 'mobile-header' | 'mobile-topbar'
   theme = 'light',     // 'light' | 'dark'
   showText = true,
-  title = 'Workly',
+  title = 'AIMV',
   badge = '',
   href,
   onClick,
   className = '',
-  titleAttr = 'AI Markvent — Workly',
+  titleAttr = 'AIMV',
 }) {
   const inner = (
     <>
       <span className={`workly-logo-frame theme-${theme} variant-${variant}`}>
         <img
           src={COMPANY_LOGO_SRC}
-          alt="AI Markvent company logo"
-          width={335}
-          height={597}
+          alt="AIMV official logo"
+          width={126}
+          height={109}
           className="workly-logo-img"
           loading="eager"
           decoding="async"
@@ -77,3 +77,4 @@ export default function BrandLogo({
     </div>
   );
 }
+
