@@ -1317,45 +1317,224 @@ body {
 }
 
 @media (max-width: 768px) {
+  .saas-nav-container {
+    padding: 12px 16px;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .saas-nav-brand {
+    gap: 9px;
+  }
+  .saas-brand-name {
+    font-size: 19px;
+  }
   .saas-nav-links {
     display: none;
   }
+  .saas-nav-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
   .saas-nav-actions .saas-btn-text {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    padding: 7px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--white);
+    color: var(--navy);
+    white-space: nowrap;
+  }
+  .saas-nav-actions .saas-btn-primary {
+    font-size: 12.5px;
+    padding: 8px 13px;
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+  .saas-hero-section {
+    padding: 40px 16px 56px;
+  }
+  .saas-hero-badge {
+    padding: 5px 12px;
+    margin-bottom: 18px;
+  }
+  .saas-badge-text {
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
   }
   .saas-hero-headline {
-    font-size: 36px;
+    font-size: 34px;
+    line-height: 1.15;
     letter-spacing: -1px;
+    margin-bottom: 14px;
   }
   .saas-hero-description {
-    font-size: 16px;
+    font-size: 15px;
+    line-height: 1.55;
+    margin-bottom: 26px;
   }
   .saas-hero-ctas {
     flex-direction: column;
     width: 100%;
     gap: 12px;
+    margin-bottom: 36px;
   }
   .saas-cta-primary,
   .saas-cta-secondary {
     width: 100%;
     justify-content: center;
+    padding: 13px 20px;
+    font-size: 15px;
   }
   .card-excel-sync,
   .card-timer,
   .card-feedback {
     display: none;
   }
+  .saas-dashboard-mockup {
+    border-radius: 16px;
+  }
+  .mockup-window-bar {
+    padding: 10px 14px;
+  }
+  .mockup-search-pill {
+    display: none;
+  }
+  .mockup-content {
+    padding: 16px 14px;
+  }
+  .mockup-inner-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+  }
+  .mockup-title {
+    font-size: 15.5px;
+  }
+  .mockup-stats-chips {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .mockup-table-head {
+    display: none;
+  }
+  .mockup-table-row {
+    grid-template-columns: 1fr auto;
+    gap: 8px 12px;
+    padding: 12px;
+  }
+  .mockup-table-row > div:nth-child(2) {
+    grid-column: 1 / -1;
+    order: 3;
+    font-size: 12px;
+    padding-top: 4px;
+    border-top: 1px dashed #E8E4DF;
+  }
+  .saas-features-section,
+  .saas-workflow-section {
+    padding: 56px 16px;
+  }
+  .saas-section-heading {
+    margin-bottom: 32px;
+  }
+  .saas-section-heading h2 {
+    font-size: 27px;
+    letter-spacing: -0.6px;
+  }
+  .saas-section-heading p {
+    font-size: 15px;
+  }
+  .saas-features-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .saas-feature-card,
+  .saas-step-card {
+    padding: 24px 20px;
+  }
+  .saas-cta-banner-section {
+    padding: 20px 16px 56px;
+  }
+  .saas-cta-banner {
+    padding: 38px 20px;
+    border-radius: 20px;
+  }
+  .cta-banner-content h2 {
+    font-size: 26px;
+    letter-spacing: -0.6px;
+  }
+  .cta-banner-content p {
+    font-size: 15px;
+    margin-bottom: 24px;
+  }
+  .cta-banner-actions {
+    flex-direction: column;
+    width: 100%;
+    gap: 12px;
+  }
+  .saas-cta-ghost-light {
+    width: 100%;
+    justify-content: center;
+  }
+  .saas-footer {
+    padding: 40px 16px 24px;
+  }
   .saas-footer-container {
     grid-template-columns: 1fr;
+    gap: 28px;
+    margin-bottom: 28px;
   }
   .saas-footer-links {
     grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  .saas-footer-bottom {
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
   }
   .metrics-grid {
     grid-template-columns: 1fr 1fr;
   }
-  .cta-banner-actions {
-    flex-direction: column;
+  .auth-modal-overlay {
+    padding: 12px;
+  }
+  .auth-modal-card {
+    padding: 24px 18px 20px;
+    border-radius: 18px;
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .saas-brand-tag {
+    display: none;
+  }
+  .saas-nav-brand svg {
+    width: 32px;
+    height: 32px;
+  }
+  .saas-nav-actions {
+    gap: 6px;
+  }
+  .saas-nav-actions .saas-btn-text,
+  .saas-nav-actions .saas-btn-primary {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .saas-hero-headline {
+    font-size: 30px;
+  }
+  .saas-footer-links {
+    grid-template-columns: 1fr;
+    gap: 18px;
   }
 }
 
