@@ -346,9 +346,6 @@ export default function EmployeeAttendanceSection({ currentUser }) {
       <div className="emp-view-title-bar">
         <div>
           <h1 className="emp-view-title">Attendance Verification (GPS + QR)</h1>
-          <p className="emp-view-subtitle">
-            Office Working Hours: <strong>{timings.officeStartDisplay || '10:00 AM'} – {timings.officeEndDisplay || '7:00 PM'}</strong> ({timings.timezone || 'Asia/Kolkata'}). Arrival & departure classifications are evaluated automatically by the server.
-          </p>
         </div>
         <button
           type="button"

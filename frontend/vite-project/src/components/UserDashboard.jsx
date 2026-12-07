@@ -1015,16 +1015,6 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                           </div>
                         </div>
 
-                        {/* Admin Checked Notice */}
-                        {(task.adminChecked === true || task.adminChecked === 'true') && (
-                          <div className="emp-admin-checked-callout">
-                            <div>
-                              <strong>Project Deliverables Checked by Admin</strong>
-                              <p>Administration has reviewed and verified your work deliverables for this assignment.</p>
-                            </div>
-                          </div>
-                        )}
-
                         {/* Task Title & Description */}
                         <div className="task-main-details">
                           <h3 className="task-headline">{task.title}</h3>
@@ -1278,15 +1268,6 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
 
                           {/* Submission Buttons */}
                           <div className="upload-action-buttons">
-                            <button
-                              type="button"
-                              className="btn-send-admin"
-                              onClick={() => handleSendToAdmin(taskId, false)}
-                              disabled={isUploading || selectedFiles.length === 0}
-                            >
-                              {isUploading ? 'Sending...' : 'Send to Admin'}
-                            </button>
-
                             <button
                               type="button"
                               className="btn-send-and-complete"

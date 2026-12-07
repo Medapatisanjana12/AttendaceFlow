@@ -58,6 +58,7 @@ export default function EmployeeProfileModal({
   // Admin Edit Profile State (unlocks full employee details after login approval)
   const [empOverride, setEmpOverride] = useState(null);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [mobileTabDrawerOpen, setMobileTabDrawerOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [editCategory, setEditCategory] = useState('EXPERIENCED');
   const [editEmployeeDetails, setEditEmployeeDetails] = useState({});
@@ -72,6 +73,7 @@ export default function EmployeeProfileModal({
       setSelectedDeptCode(employee.department || 'IT');
       setEmpOverride(null);
       setIsEditingProfile(false);
+      setMobileTabDrawerOpen(false);
       setActionMsg({ type: '', text: '' });
       setUploadMsg({ type: '', text: '' });
       fetchDocuments();
@@ -79,6 +81,18 @@ export default function EmployeeProfileModal({
       fetchProfileSummary();
     }
   }, [isOpen, employee, initialTab]);
+
+  useEffect(() => {
+    if (!isOpen || !mobileTabDrawerOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMobileTabDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, mobileTabDrawerOpen]);
 
   const fetchProfileSummary = async () => {
     const targetId = employee?.userId || employee?.id;
@@ -518,6 +532,100 @@ export default function EmployeeProfileModal({
         { id: 'audit', label: 'Activity History', count: auditLogs.length },
       ];
 
+  const renderProfileTabIcon = (tabId) => {
+    const common = {
+      width: 17,
+      height: 17,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: '1.9',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+    };
+    switch (tabId) {
+      case 'personal':
+        return (
+          <svg {...common}>
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 20c1.8-3.6 5-5 8-5s6.2 1.4 8 5" />
+          </svg>
+        );
+      case 'parents':
+        return (
+          <svg {...common}>
+            <circle cx="9" cy="8" r="3" />
+            <circle cx="16.5" cy="9.5" r="2.5" />
+            <path d="M3 19c1.2-3 3.6-4 6-4s4.8 1 6 4" />
+            <path d="M15.5 15c2.2.3 4.2 1.4 5.5 4" />
+          </svg>
+        );
+      case 'college':
+        return (
+          <svg {...common}>
+            <path d="M2 10l10-5 10 5-10 5-10-5z" />
+            <path d="M6 12v5c3 2 9 2 12 0v-5" />
+          </svg>
+        );
+      case 'employment':
+        return (
+          <svg {...common}>
+            <rect x="3" y="7" width="18" height="13" rx="2" />
+            <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+          </svg>
+        );
+      case 'prevCompany':
+        return (
+          <svg {...common}>
+            <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" />
+            <path d="M16 11h4v10" />
+            <path d="M8 7h4M8 11h4M8 15h4" />
+          </svg>
+        );
+      case 'references':
+        return (
+          <svg {...common}>
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <polyline points="17 11 19 13 23 9" />
+          </svg>
+        );
+      case 'documents':
+        return (
+          <svg {...common}>
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="8" y1="13" x2="16" y2="13" />
+            <line x1="8" y1="17" x2="13" y2="17" />
+          </svg>
+        );
+      case 'tasks':
+        return (
+          <svg {...common}>
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <polyline points="8 11 11 14 16 9" />
+          </svg>
+        );
+      case 'attendance':
+        return (
+          <svg {...common}>
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="12 7 12 12 15 14" />
+          </svg>
+        );
+      case 'audit':
+      default:
+        return (
+          <svg {...common}>
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <polyline points="3 3 3 8 8 8" />
+            <polyline points="12 7 12 12 15 14" />
+          </svg>
+        );
+    }
+  };
+
   return (
     <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
       <div className="emp-profile-modal-card" onClick={(e) => e.stopPropagation()}>
@@ -530,9 +638,22 @@ export default function EmployeeProfileModal({
           onChange={handleReplacementFileSelected}
         />
 
-        {/* 1. COMPACT & CLEAN HEADER (NO DECORATIVE ICONS) */}
+        {/* 1. COMPACT & CLEAN HEADER (NO DECORATIVE ICONS ON DESKTOP) */}
         <div className="emp-profile-header">
           <div className="emp-header-left">
+            <button
+              type="button"
+              className="emp-profile-mobile-menu-btn"
+              onClick={() => setMobileTabDrawerOpen(true)}
+              aria-label="Open section menu"
+              aria-expanded={mobileTabDrawerOpen}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
             <div className="emp-avatar-large">{empInitials}</div>
             <div className="emp-header-titles">
               <div className="emp-name-badge-row">
@@ -564,7 +685,7 @@ export default function EmployeeProfileModal({
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="emp-profile-header-actions">
             {isApprovedEmployee && (
               <button
                 type="button"
@@ -580,6 +701,58 @@ export default function EmployeeProfileModal({
             </button>
           </div>
         </div>
+
+        {/* Mobile Slide-Out Navigation Drawer & Backdrop (Visible <= 768px only) */}
+        <div
+          className={`emp-profile-drawer-backdrop ${mobileTabDrawerOpen ? 'open' : ''}`}
+          onClick={() => setMobileTabDrawerOpen(false)}
+          aria-hidden={!mobileTabDrawerOpen}
+        />
+        <aside
+          className={`emp-profile-mobile-drawer ${mobileTabDrawerOpen ? 'open' : ''}`}
+          aria-label="Employee Details Navigation"
+          aria-hidden={!mobileTabDrawerOpen}
+        >
+          <div className="emp-profile-drawer-header">
+            <div>
+              <span className="emp-profile-drawer-eyebrow">Employee Sections</span>
+              <strong className="emp-profile-drawer-name">{empDisplay.name}</strong>
+            </div>
+            <button
+              type="button"
+              className="emp-profile-drawer-close"
+              onClick={() => setMobileTabDrawerOpen(false)}
+              aria-label="Close section menu"
+            >
+              ✕
+            </button>
+          </div>
+          <nav className="emp-profile-drawer-nav">
+            {profileTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`emp-profile-drawer-item ${isActive ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setIsEditingProfile(false);
+                    setMobileTabDrawerOpen(false);
+                  }}
+                >
+                  <span className="emp-profile-drawer-icon">{renderProfileTabIcon(tab.id)}</span>
+                  <span className="emp-profile-drawer-label">{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span className={`emp-tab-count-pill ${isActive ? 'active' : ''}`}>
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
 
         {/* 2. STICKY TAB NAVIGATION (CATEGORY-AWARE, CLEAN TEXT) */}
         <div className="emp-profile-tabs">
