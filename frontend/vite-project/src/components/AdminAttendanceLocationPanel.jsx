@@ -515,9 +515,6 @@ export default function AdminAttendanceLocationPanel() {
           <div className="form-title-row" style={{ marginBottom: '12px' }}>
             <div>
               <h3 className="section-card-title">Office Location Settings (Device GPS Capture)</h3>
-              <p className="section-card-subtitle">
-                Capture your office coordinates directly from this device browser. Manual latitude/longitude entry is disabled for accuracy and security.
-              </p>
             </div>
             {office && (
               <span className="emp-status-badge active">Active Office Configured</span>
@@ -682,9 +679,6 @@ export default function AdminAttendanceLocationPanel() {
           <div className="form-title-row" style={{ marginBottom: '12px' }}>
             <div>
               <h3 className="section-card-title">Permanent Office Attendance QR Code</h3>
-              <p className="section-card-subtitle">
-                One permanent entrance QR code used every day for automatic Check-In and Check-Out across days. No daily generation required.
-              </p>
             </div>
             {permanentQr && (
               <span className={`emp-status-badge ${permanentQr.isActive ? 'active' : 'deactivated'}`}>
@@ -966,6 +960,7 @@ export default function AdminAttendanceLocationPanel() {
               onChange={(e) => setFilterAttStatus(e.target.value)}
             >
               <option value="All">Attendance: All</option>
+              <option value="Checked In">Checked In</option>
               <option value="Complete">Complete</option>
               <option value="Missing Check-out">Missing Check-out</option>
             </select>
@@ -1030,7 +1025,13 @@ export default function AdminAttendanceLocationPanel() {
                     </td>
                     <td><strong>{rec.workingDurationLabel || '—'}</strong></td>
                     <td>
-                      <span className={`emp-status-badge ${rec.attendanceStatusLabel === 'Complete' ? 'active' : 'pending-activation'}`}>
+                      <span
+                        className={`emp-status-badge ${
+                          rec.attendanceStatusLabel === 'Complete' || rec.attendanceStatusLabel === 'Checked In'
+                            ? 'active'
+                            : 'pending-activation'
+                        }`}
+                      >
                         {rec.attendanceStatusLabel}
                       </span>
                     </td>
@@ -1100,7 +1101,7 @@ export default function AdminAttendanceLocationPanel() {
           <div>
             <h3 className="section-card-title">GPS + QR Attendance Verification Audit Log</h3>
             <p className="section-card-subtitle">
-              Displays server-calculated distance from office, GPS accuracy, QR status, and verification outcome. Raw employee coordinates are never stored.
+              Displays GPS / QR checks, verification outcome, and timestamp. Raw employee coordinates are never stored.
             </p>
           </div>
           <button
@@ -1126,8 +1127,6 @@ export default function AdminAttendanceLocationPanel() {
                   <th>Employee</th>
                   <th>Event</th>
                   <th>Status</th>
-                  <th>Distance From Office</th>
-                  <th>GPS Accuracy</th>
                   <th>GPS / QR Checks</th>
                   <th>Failure Reason</th>
                   <th>Verified Time</th>
@@ -1150,10 +1149,6 @@ export default function AdminAttendanceLocationPanel() {
                         {v.verificationStatus}
                       </span>
                     </td>
-                    <td style={{ fontWeight: '600' }}>
-                      {v.distanceFromOfficeMeters !== null ? `${v.distanceFromOfficeMeters} m` : '—'}
-                    </td>
-                    <td>{v.gpsAccuracyMeters ? `${v.gpsAccuracyMeters} m` : '—'}</td>
                     <td style={{ fontSize: '12px' }}>
                       GPS: <strong>{v.gpsVerified ? 'Pass' : 'Fail'}</strong> • QR:{' '}
                       <strong>{v.qrVerified ? 'Pass' : 'Fail'}</strong>

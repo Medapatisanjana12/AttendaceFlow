@@ -384,8 +384,16 @@ export default function EmployeeAttendanceSection({ currentUser }) {
             </div>
             <div className="dept-kv-row">
               <span>Attendance Status</span>
-              <span className={`emp-status-badge ${currentStatus === 'Not Checked In' ? 'not-sent' : 'active'}`}>
-                {currentStatus}
+              <span
+                className={`emp-status-badge ${
+                  todayRec?.attendanceStatusLabel === 'Missing Check-out'
+                    ? 'pending-activation'
+                    : currentStatus === 'Not Checked In'
+                      ? 'not-sent'
+                      : 'active'
+                }`}
+              >
+                {todayRec?.attendanceStatusLabel === 'Missing Check-out' ? 'Missing Check-out' : currentStatus}
               </span>
             </div>
             <div className="dept-kv-row">

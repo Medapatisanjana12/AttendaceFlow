@@ -128,6 +128,18 @@ class AttendanceService {
     };
   }
 
+  isCheckoutTimeCrossed(attendanceDate, settings = DEFAULT_OFFICE_TIMINGS) {
+    const tz = settings?.timezone || 'Asia/Kolkata';
+    const localNow = this.getLocalPartsInTimezone(new Date().toISOString(), tz);
+    const recDate = String(attendanceDate || '').trim();
+    if (!recDate || !localNow) return false;
+    if (localNow.dateStr > recDate) return true;
+    if (localNow.dateStr < recDate) return false;
+    const endMin = this.parseHHmmToMinutes(settings?.officeEndTime || '19:00');
+    if (endMin === null) return false;
+    return localNow.totalMinutes > endMin;
+  }
+
   /**
    * Evaluates Arrival Status (On Time / Late), Departure Status (On Time / Early),
    * and total working duration against configured office timings & timezone.
@@ -1109,10 +1121,17 @@ class AttendanceService {
         ? rec.workingDurationMinutes
         : computed.workingDurationMinutes;
 
+    const checkoutCrossed =
+      rec.checkInAt && !rec.checkOutAt
+        ? this.isCheckoutTimeCrossed(rec.attendanceDate, settings)
+        : false;
+
     const attendanceStatusLabel = rec.checkOutAt
       ? 'Complete'
       : rec.checkInAt
-        ? 'Missing Check-out'
+        ? checkoutCrossed
+          ? 'Missing Check-out'
+          : 'Checked In'
         : 'Absent';
 
     const empVerifs = verificationsList.filter(
@@ -1238,7 +1257,7 @@ class AttendanceService {
         const label = (r.attendanceStatusLabel || '').toLowerCase();
         const status = (r.status || '').toLowerCase();
         if (wanted === 'checked in') {
-          if (label !== 'missing check-out' && status !== 'checked in') return false;
+          if (label !== 'checked in' && (status !== 'checked in' || label === 'missing check-out')) return false;
         } else if (label !== wanted && status !== wanted) {
           return false;
         }
@@ -1265,7 +1284,7 @@ class AttendanceService {
       lateArrivals: activeKpiSet.filter((r) => r.arrivalStatus === 'Late').length,
       earlyDepartures: activeKpiSet.filter((r) => r.departureStatus === 'Early').length,
       completeAttendance: activeKpiSet.filter((r) => r.checkInAt && r.checkOutAt).length,
-      missingCheckout: activeKpiSet.filter((r) => r.checkInAt && !r.checkOutAt).length,
+      missingCheckout: activeKpiSet.filter((r) => r.attendanceStatusLabel === 'Missing Check-out').length,
     };
 
     const correctionLogs = allAuditLogs.filter((l) => l.action === 'ATTENDANCE_TIMESTAMP_CORRECTED').slice(0, 50);
