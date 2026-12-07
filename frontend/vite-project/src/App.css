@@ -13368,3 +13368,434 @@ tbody tr.admin-task-row .note-bubble {
     width: 100%;
   }
 }
+
+/* =====================================================================
+   PREMIUM MOTION, INTERACTIONS, SPOTLIGHT CARDS & SKELETON LOADERS
+   ===================================================================== */
+.workly-count-up {
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+}
+
+/* Branded Session Restore Card */
+.workly-session-loader {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at top right, rgba(248, 117, 36, 0.08), transparent 45%), #F8FAFC;
+  padding: 20px;
+}
+
+.workly-session-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(36, 32, 82, 0.08);
+  color: #242052;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+/* Animated Hero Gradient Mesh & Floating Abstract Shapes */
+@keyframes worklyMeshShift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(-18px, 12px, 0) scale(1.04);
+    opacity: 0.92;
+  }
+}
+
+@keyframes worklyGeoFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(10px, -14px, 0) rotate(6deg);
+  }
+}
+
+@keyframes worklyGeoFloatB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(12deg);
+  }
+  50% {
+    transform: translate3d(-12px, 10px, 0) rotate(4deg);
+  }
+}
+
+.saas-hero-animated-mesh {
+  position: absolute;
+  inset: -12% -6% auto -6%;
+  height: 520px;
+  background:
+    radial-gradient(45% 55% at 22% 28%, rgba(248, 117, 36, 0.13) 0%, rgba(248, 117, 36, 0) 70%),
+    radial-gradient(42% 55% at 78% 24%, rgba(36, 32, 82, 0.09) 0%, rgba(36, 32, 82, 0) 72%),
+    radial-gradient(38% 50% at 50% 65%, rgba(248, 117, 36, 0.07) 0%, rgba(250, 248, 246, 0) 70%);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: worklyMeshShift 14s ease-in-out infinite;
+}
+
+.saas-abstract-shape {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.saas-abstract-shape.shape-ring {
+  width: 96px;
+  height: 96px;
+  top: 86px;
+  left: max(4%, calc(50% - 560px));
+  border-radius: 26px;
+  border: 2px solid rgba(248, 117, 36, 0.22);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(248, 117, 36, 0.05));
+  animation: worklyGeoFloatA 9s ease-in-out infinite;
+}
+
+.saas-abstract-shape.shape-tile {
+  width: 72px;
+  height: 72px;
+  top: 132px;
+  right: max(5%, calc(50% - 550px));
+  border-radius: 20px;
+  border: 1.5px solid rgba(36, 32, 82, 0.14);
+  background: linear-gradient(135deg, rgba(36, 32, 82, 0.05), rgba(255, 255, 255, 0.4));
+  animation: worklyGeoFloatB 11s ease-in-out infinite;
+}
+
+.saas-abstract-shape.shape-dotgrid {
+  width: 120px;
+  height: 84px;
+  top: 290px;
+  left: max(2%, calc(50% - 610px));
+  background-image: radial-gradient(rgba(36, 32, 82, 0.16) 1.5px, transparent 1.5px);
+  background-size: 14px 14px;
+  opacity: 0.45;
+  animation: worklyGeoFloatA 12s ease-in-out infinite reverse;
+}
+
+/* React Bits Spotlight Card & Subtle Animated Gradient Border Accent */
+.workly-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  --spotlight-x: 50%;
+  --spotlight-y: 50%;
+}
+
+.workly-spotlight-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    340px circle at var(--spotlight-x) var(--spotlight-y),
+    rgba(248, 117, 36, 0.11),
+    rgba(36, 32, 82, 0.03) 45%,
+    transparent 75%
+  );
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.workly-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.workly-spotlight-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Auth Modal Smooth Pill Indicator */
+.auth-modal-subtabs .tab {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.auth-modal-subtabs .tab.active {
+  background: transparent;
+  color: #FFFFFF;
+}
+
+.auth-tab-pill-bg {
+  position: absolute;
+  inset: 0;
+  background: var(--navy);
+  border-radius: 8px;
+  z-index: 0;
+  box-shadow: 0 2px 8px rgba(36, 32, 82, 0.22);
+}
+
+/* Active Sidebar Indicator Bar (Admin + Employee) */
+.sidebar-nav-item {
+  position: relative;
+}
+
+.admin-nav-active-bar,
+.emp-nav-active-bar {
+  position: absolute;
+  left: 6px;
+  top: 22%;
+  bottom: 22%;
+  width: 3.5px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.sidebar-nav-item .nav-icon,
+.emp-nav-item .emp-nav-label {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-nav-item:hover .nav-icon {
+  transform: scale(1.08);
+}
+
+/* Subtle Hover Lift, Border Gradient Highlight & Interactive Button Feedback */
+.admin-stat-card,
+.emp-stat-tile,
+.att-kpi-card,
+.lv-balance-card,
+.emp-task-card,
+.emp-doc-card,
+.perf-section-card {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease;
+}
+
+.emp-stat-tile:hover,
+.att-kpi-card:hover,
+.lv-balance-card:hover,
+.emp-doc-card:hover,
+.perf-section-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(248, 117, 36, 0.38);
+  box-shadow: 0 10px 24px rgba(36, 32, 82, 0.08);
+}
+
+.btn-primary,
+.btn-admin,
+.btn-save,
+.btn-topbar-action,
+.btn-upload-doc-modal,
+.btn-send-and-complete,
+.saas-cta-primary,
+.saas-btn-primary,
+.pill,
+.emp-filter-pill {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.btn-primary:active:not(:disabled),
+.btn-admin:active:not(:disabled),
+.btn-save:active:not(:disabled),
+.btn-topbar-action:active:not(:disabled),
+.btn-send-and-complete:active:not(:disabled),
+.btn-secondary-outline:active:not(:disabled),
+.pill:active:not(:disabled),
+.emp-filter-pill:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Animated Toast / Status Banners */
+.workly-animated-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.workly-animated-banner.is-success {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
+.workly-animated-banner.is-error {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #B91C1C;
+}
+
+.workly-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.workly-banner-body {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.workly-banner-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.workly-banner-dismiss:hover {
+  opacity: 1;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+/* Empty State Illustration Alignment */
+.workly-empty-illustration {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.workly-empty-inline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.workly-empty-inline strong {
+  font-size: 15px;
+  color: #1E293B;
+}
+
+.workly-empty-inline span {
+  font-size: 13px;
+  color: #64748B;
+}
+
+/* Shimmer Skeleton Loaders */
+@keyframes worklySkeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.workly-skeleton-line,
+.workly-skeleton-pill {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #E2E8F0 25%, #F1F5F9 50%, #E2E8F0 75%);
+  background-size: 200% 100%;
+  animation: worklySkeletonShimmer 1.5s infinite linear;
+}
+
+.workly-skeleton-line.xs { height: 10px; }
+.workly-skeleton-line.sm { height: 12px; }
+.workly-skeleton-line.md { height: 16px; }
+.workly-skeleton-line.lg { height: 26px; border-radius: 8px; }
+.workly-skeleton-pill { height: 22px; width: 76px; border-radius: 999px; }
+
+.workly-skeleton-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.workly-skeleton-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workly-skeleton-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.workly-skeleton-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.workly-skeleton-table-wrap {
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+
+.workly-skeleton-table-head,
+.workly-skeleton-table-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #F1F5F9;
+}
+
+.workly-skeleton-table-head {
+  background: #F8FAFC;
+}
+
+.workly-skeleton-table-row:last-child {
+  border-bottom: none;
+}
+
+/* Mobile Optimization: keep animations crisp, lightweight & avoid background blur overhead */
+@media (max-width: 768px) {
+  .saas-hero-animated-mesh {
+    animation: none;
+    opacity: 0.7;
+  }
+  .saas-abstract-shape {
+    display: none;
+  }
+  .workly-spotlight-card::before {
+    display: none;
+  }
+}
+
+/* Global Reduced Motion Support */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .saas-hero-animated-mesh,
+  .saas-abstract-shape {
+    animation: none !important;
+  }
+}

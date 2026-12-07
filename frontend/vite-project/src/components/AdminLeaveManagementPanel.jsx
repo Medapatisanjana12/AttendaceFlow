@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { AnimatePresence } from 'motion/react';
 import socket from '../socket';
 import { API_BASE_URL } from '../config';
+import { AnimatedStatusBanner, CountUp } from './MotionPrimitives';
 
 function getLeaveStatusClass(status = '') {
   switch (String(status).toLowerCase()) {
@@ -248,34 +250,40 @@ export default function AdminLeaveManagementPanel({ onLeavesChanged }) {
         </div>
       </div>
 
-      {toast && (
-        <div className={`lv-toast ${toast.type === 'error' ? 'error' : 'success'}`}>
-          <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)}>Dismiss</button>
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <AnimatedStatusBanner
+            key={toast.text}
+            type={toast.type === 'error' ? 'error' : 'success'}
+            onDismiss={() => setToast(null)}
+            style={{ marginBottom: 14 }}
+          >
+            {toast.text}
+          </AnimatedStatusBanner>
+        )}
+      </AnimatePresence>
 
       {/* Admin Summary Cards */}
       <div className="lv-summary-cards-5">
         <div className="lv-balance-card">
           <span className="lv-bal-label">Total Leave Requests</span>
-          <strong className="lv-bal-val navy">{summary.totalRequests}</strong>
+          <strong className="lv-bal-val navy"><CountUp to={summary.totalRequests} /></strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Pending Requests</span>
-          <strong className="lv-bal-val amber">{summary.pendingRequests}</strong>
+          <strong className="lv-bal-val amber"><CountUp to={summary.pendingRequests} /></strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Approved Requests</span>
-          <strong className="lv-bal-val green">{summary.approvedRequests}</strong>
+          <strong className="lv-bal-val green"><CountUp to={summary.approvedRequests} /></strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Rejected Requests</span>
-          <strong className="lv-bal-val red">{summary.rejectedRequests}</strong>
+          <strong className="lv-bal-val red"><CountUp to={summary.rejectedRequests} /></strong>
         </div>
         <div className="lv-balance-card highlight">
           <span className="lv-bal-label">Employees on Leave Today</span>
-          <strong className="lv-bal-val orange">{summary.employeesCurrentlyOnLeave}</strong>
+          <strong className="lv-bal-val orange"><CountUp to={summary.employeesCurrentlyOnLeave} /></strong>
         </div>
       </div>
 

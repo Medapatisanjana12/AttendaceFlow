@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { AnimatePresence, motion } from 'motion/react';
 import socket from '../socket';
 import { API_BASE_URL, BACKEND_URL } from '../config';
 import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
@@ -11,6 +12,12 @@ import AdminLeaveManagementPanel from './AdminLeaveManagementPanel';
 import AdminPerformancePanel from './AdminPerformancePanel';
 import AdminAccessRequestsPanel from './AdminAccessRequestsPanel';
 import PasswordInputField from './PasswordInputField';
+import {
+  AnimatedStatusBanner,
+  CountUp,
+  EmptyStateIllustration,
+  WORKLY_EASE,
+} from './MotionPrimitives';
 import HrdCategoryFormFields, {
   createEmptyInternDetails,
   createEmptyCompany,
@@ -923,25 +930,36 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
           {/* Navigation Menu */}
           <nav className="admin-sidebar-nav">
-            {adminNavItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`sidebar-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
-              >
-                <AdminNavIcon id={item.id} />
-                <span className="nav-label">{item.label}</span>
-                {item.badge !== undefined && item.badge !== null && (
-                  <span
-                    className={`nav-badge ${item.badgeClass || ''}`.trim()}
-                    title={item.badgeTitle}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            ))}
+            {adminNavItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setActiveTab(item.id)}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="adminSidebarActiveIndicator"
+                      className="admin-nav-active-bar"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <AdminNavIcon id={item.id} />
+                  <span className="nav-label">{item.label}</span>
+                  {item.badge !== undefined && item.badge !== null && (
+                    <span
+                      className={`nav-badge ${item.badgeClass || ''}`.trim()}
+                      title={item.badgeTitle}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -1055,6 +1073,17 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         </header>
 
         {/* ---------------------------------------------------
+            ANIMATED TAB VIEWPORT
+        ---------------------------------------------------- */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: WORKLY_EASE }}
+          >
+        {/* ---------------------------------------------------
             VIEW A: DASHBOARD VIEW
         ---------------------------------------------------- */}
         {activeTab === 'dashboard' && (
@@ -1103,37 +1132,65 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
 
             {/* Bento KPI Overall Status Cards */}
             <div className="admin-overall-stats-grid">
-              <div className="admin-stat-card card-total">
+              <motion.div
+                className="admin-stat-card card-total"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: 0, ease: WORKLY_EASE }}
+              >
                 <div className="stat-card-header">
                   <span className="stat-card-label">Total Assigned</span>
                 </div>
-                <strong className="stat-card-value">{tasks.length}</strong>
+                <strong className="stat-card-value">
+                  <CountUp to={tasks.length} />
+                </strong>
                 <span className="stat-card-hint">All tasks created</span>
-              </div>
+              </motion.div>
 
-              <div className="admin-stat-card card-pending">
+              <motion.div
+                className="admin-stat-card card-pending"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: 0.05, ease: WORKLY_EASE }}
+              >
                 <div className="stat-card-header">
                   <span className="stat-card-label">Pending</span>
                 </div>
-                <strong className="stat-card-value">{pendingCount}</strong>
+                <strong className="stat-card-value">
+                  <CountUp to={pendingCount} />
+                </strong>
                 <span className="stat-card-hint">Awaiting start</span>
-              </div>
+              </motion.div>
 
-              <div className="admin-stat-card card-in-progress">
+              <motion.div
+                className="admin-stat-card card-in-progress"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: 0.1, ease: WORKLY_EASE }}
+              >
                 <div className="stat-card-header">
                   <span className="stat-card-label">In Progress</span>
                 </div>
-                <strong className="stat-card-value">{inProgressCount}</strong>
+                <strong className="stat-card-value">
+                  <CountUp to={inProgressCount} />
+                </strong>
                 <span className="stat-card-hint">Actively working</span>
-              </div>
+              </motion.div>
 
-              <div className="admin-stat-card card-completed">
+              <motion.div
+                className="admin-stat-card card-completed"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, delay: 0.15, ease: WORKLY_EASE }}
+              >
                 <div className="stat-card-header">
                   <span className="stat-card-label">Completed</span>
                 </div>
-                <strong className="stat-card-value">{completedCount}</strong>
+                <strong className="stat-card-value">
+                  <CountUp to={completedCount} />
+                </strong>
                 <span className="stat-card-hint">Finished tasks</span>
-              </div>
+              </motion.div>
             </div>
 
             {/* Overall Tasks Master Table */}
@@ -1186,8 +1243,12 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                   <tbody>
                     {visibleTasks.length === 0 ? (
                       <tr>
-                        <td colSpan="7" style={{ textAlign: 'center', padding: '36px', color: '#555282' }}>
-                          No tasks match your current filter or no tasks assigned yet.
+                        <td colSpan="7" style={{ textAlign: 'center', padding: '32px 16px', color: '#555282' }}>
+                          <div className="workly-empty-inline">
+                            <EmptyStateIllustration variant="tasks" size={96} />
+                            <strong>No assigned tasks yet</strong>
+                            <span>No tasks match your current filter or no tasks have been allocated yet.</span>
+                          </div>
                         </td>
                       </tr>
                     ) : (
@@ -1643,6 +1704,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                   {/* Structured Row-Wise Employee Directory Table */}
                   {filteredEmployees.length === 0 ? (
                     <div className="dept-empty-panel" style={{ marginTop: '12px' }}>
+                      <EmptyStateIllustration variant="directory" size={96} />
                       <h4>No matching employees found</h4>
                       <p>
                         {q || activeDeptFilter !== 'All'
@@ -1788,12 +1850,16 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
               <div className="docs-emp-selector-section">
                 <h4>Select an Employee to Manage Documents</h4>
                 <div className="docs-emp-cards-grid">
-                  {userModules.map((emp) => {
+                  {userModules.map((emp, idx) => {
                     const initials = (emp.name || 'EM').slice(0, 2).toUpperCase();
                     return (
-                      <div
+                      <motion.div
                         key={emp.userId || emp.email}
                         className="docs-emp-selection-card"
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.26, delay: Math.min(idx * 0.04, 0.28), ease: WORKLY_EASE }}
+                        whileHover={{ y: -3 }}
                         onClick={() => {
                           setSelectedEmpForProfile(emp);
                           setProfileModalInitialTab('documents');
@@ -1815,7 +1881,7 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                         <button type="button" className="btn-open-emp-docs">
                           Open Docs &rarr;
                         </button>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -2203,14 +2269,31 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* =====================================================
           3. ADD NEW EMPLOYEE MODAL (DEPARTMENT WISE)
       ===================================================== */}
+      <AnimatePresence>
       {showAddEmpModal && (
-        <div className="modal-overlay" onClick={() => setShowAddEmpModal(false)}>
-          <div className="admin-settings-card admin-add-emp-card hrd-large-form-modal" onClick={(e) => e.stopPropagation()}>
+        <motion.div
+          className="modal-overlay"
+          onClick={() => setShowAddEmpModal(false)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+        >
+          <motion.div
+            className="admin-settings-card admin-add-emp-card hrd-large-form-modal"
+            onClick={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.22, ease: WORKLY_EASE }}
+          >
             <div className="modal-header">
               <div>
                 <h3>Add New Employee</h3>
@@ -2368,16 +2451,32 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* =====================================================
           4. ADMIN ACCOUNT SETTINGS & CHANGE PASSWORD MODAL
       ===================================================== */}
+      <AnimatePresence>
       {showSettings && (
-        <div className="modal-overlay" onClick={() => setShowSettings(false)}>
-          <div className="admin-settings-card" onClick={(e) => e.stopPropagation()}>
+        <motion.div
+          className="modal-overlay"
+          onClick={() => setShowSettings(false)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+        >
+          <motion.div
+            className="admin-settings-card"
+            onClick={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.22, ease: WORKLY_EASE }}
+          >
             <div className="modal-header">
               <div>
                 <h3>Account Settings</h3>
@@ -2413,11 +2512,17 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
               </button>
             </div>
 
-            {settingsMsg.text && (
-              <div className={`settings-alert ${settingsMsg.type}`} role="status">
-                {settingsMsg.text}
-              </div>
-            )}
+            <AnimatePresence>
+              {settingsMsg.text && (
+                <AnimatedStatusBanner
+                  key={settingsMsg.text}
+                  type={settingsMsg.type === 'error' ? 'error' : 'success'}
+                  style={{ marginBottom: 14 }}
+                >
+                  {settingsMsg.text}
+                </AnimatedStatusBanner>
+              )}
+            </AnimatePresence>
 
             {settingsSection === 'password' ? (
               <form onSubmit={handleChangeAdminPassword} className="settings-form">
@@ -2536,14 +2641,30 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                 </div>
               </form>
             )}
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* WORK SUBMISSIONS & ATTACHMENTS MODAL */}
+      <AnimatePresence>
       {attachmentModalTask && (
-        <div className="modal-overlay" onClick={() => setAttachmentModalTask(null)}>
-          <div className="admin-attachment-modal-card" onClick={(e) => e.stopPropagation()}>
+        <motion.div
+          className="modal-overlay"
+          onClick={() => setAttachmentModalTask(null)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+        >
+          <motion.div
+            className="admin-attachment-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.22, ease: WORKLY_EASE }}
+          >
             <div className="modal-header">
               <div>
                 <h3>Task Deliverables & Files</h3>
@@ -2573,9 +2694,10 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                 canUpload={false}
               />
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
 
 

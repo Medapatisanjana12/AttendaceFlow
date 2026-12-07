@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import { AnimatePresence } from 'motion/react';
 import { Html5Qrcode } from 'html5-qrcode';
 import socket from '../socket';
 import { supabase, isSupabaseFrontendConfigured } from '../supabaseClient';
 import { API_BASE_URL } from '../config';
+import { AnimatedStatusBanner } from './MotionPrimitives';
 
 export default function EmployeeAttendanceSection({ currentUser }) {
   const [statusData, setStatusData] = useState(null);
@@ -357,14 +359,17 @@ export default function EmployeeAttendanceSection({ currentUser }) {
         </button>
       </div>
 
-      {submitResult.text && (
-        <div
-          className={`emp-alert ${submitResult.type === 'success' ? 'emp-alert-success' : 'emp-alert-error'}`}
-          style={{ marginBottom: '18px' }}
-        >
-          <span>{submitResult.text}</span>
-        </div>
-      )}
+      <AnimatePresence>
+        {submitResult.text && (
+          <AnimatedStatusBanner
+            key={submitResult.text}
+            type={submitResult.type === 'success' ? 'success' : 'error'}
+            style={{ marginBottom: '18px' }}
+          >
+            {submitResult.text}
+          </AnimatedStatusBanner>
+        )}
+      </AnimatePresence>
 
       {/* Status Summary & Action Card */}
       <div className="emp-attendance-summary-grid">

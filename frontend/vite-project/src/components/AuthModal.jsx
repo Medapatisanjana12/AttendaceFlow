@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import { AnimatePresence, motion } from 'motion/react';
 import { API_BASE_URL } from '../config';
 import PasswordInputField from './PasswordInputField';
+import { AnimatedStatusBanner, WORKLY_EASE } from './MotionPrimitives';
 
 export default function AuthModal({
   isOpen,
@@ -136,8 +138,6 @@ export default function AuthModal({
       document.body.style.overflow = 'unset';
     };
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const openForgotPasswordView = () => {
     setError('');
@@ -341,8 +341,26 @@ export default function AuthModal({
   };
 
   return (
-    <div className="auth-modal-overlay" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="auth-modal-card" onClick={(e) => e.stopPropagation()}>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          className="auth-modal-overlay"
+          onClick={onClose}
+          role="dialog"
+          aria-modal="true"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: WORKLY_EASE }}
+        >
+          <motion.div
+            className="auth-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, scale: 0.96, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.25, ease: WORKLY_EASE }}
+          >
         {/* Close Button */}
         <button
           type="button"
@@ -594,7 +612,14 @@ export default function AuthModal({
                     setError('');
                   }}
                 >
-                  Sign In
+                  {!isRegisterMode && (
+                    <motion.span
+                      layoutId="authModalTabIndicator"
+                      className="auth-tab-pill-bg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    />
+                  )}
+                  <span style={{ position: 'relative', zIndex: 1 }}>Sign In</span>
                 </button>
                 <button
                   type="button"
@@ -604,32 +629,57 @@ export default function AuthModal({
                     setError('');
                   }}
                 >
-                  Create Account
+                  {isRegisterMode && (
+                    <motion.span
+                      layoutId="authModalTabIndicator"
+                      className="auth-tab-pill-bg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    />
+                  )}
+                  <span style={{ position: 'relative', zIndex: 1 }}>Create Account</span>
                 </button>
               </div>
             )}
 
-            <div className="auth-modal-title-group">
-              <h2>
-                {adminOnly
-                  ? 'Administrator Sign In'
-                  : isRegisterMode
-                  ? 'Create Member Account'
-                  : 'Team Member Sign In'}
-              </h2>
-              <p className="subtitle">
-                {adminOnly
-                  ? 'Sign in with administrative credentials to manage department operations'
-                  : isRegisterMode
-                  ? 'Register with your team handle to view and update assignments'
-                  : 'Enter your credentials to access your assigned tasks'}
-              </p>
-            </div>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={adminOnly ? 'admin-form' : isRegisterMode ? 'register-form' : 'login-form'}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: WORKLY_EASE }}
+              >
+                <div className="auth-modal-title-group">
+                  <h2>
+                    {adminOnly
+                      ? 'Administrator Sign In'
+                      : isRegisterMode
+                      ? 'Create Member Account'
+                      : 'Team Member Sign In'}
+                  </h2>
+                  <p className="subtitle">
+                    {adminOnly
+                      ? 'Sign in with administrative credentials to manage department operations'
+                      : isRegisterMode
+                      ? 'Register with your team handle to view and update assignments'
+                      : 'Enter your credentials to access your assigned tasks'}
+                  </p>
+                </div>
 
-            {error && <div className="alert error">{error}</div>}
-            {successMsg && <div className="alert success">{successMsg}</div>}
+                <AnimatePresence>
+                  {error && (
+                    <AnimatedStatusBanner key="auth-err" type="error" style={{ marginBottom: 14 }}>
+                      {error}
+                    </AnimatedStatusBanner>
+                  )}
+                  {successMsg && (
+                    <AnimatedStatusBanner key="auth-ok" type="success" style={{ marginBottom: 14 }}>
+                      {successMsg}
+                    </AnimatedStatusBanner>
+                  )}
+                </AnimatePresence>
 
-            <form onSubmit={handleSubmit} className="auth-form auth-modal-form">
+                <form onSubmit={handleSubmit} className="auth-form auth-modal-form">
               {!adminOnly && isRegisterMode && (
                 <>
                   <div className="input-group">
@@ -744,9 +794,13 @@ export default function AuthModal({
                 <span>Team Member Access:</span> Sign in using your registered email or username.
               </div>
             ) : null}
+              </motion.div>
+            </AnimatePresence>
           </>
         )}
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

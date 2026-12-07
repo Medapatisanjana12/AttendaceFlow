@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { AnimatePresence } from 'motion/react';
 import socket from '../socket';
 import { API_BASE_URL } from '../config';
+import {
+  AnimatedStatusBanner,
+  CountUp,
+  EmptyStateIllustration,
+  SkeletonTable,
+} from './MotionPrimitives';
 
 function getStatusBadgeInfo(accountStatus = '') {
   const s = String(accountStatus || '').trim().toLowerCase();
@@ -154,32 +161,46 @@ export default function AdminAccessRequestsPanel({ onRequestsChanged }) {
         </div>
       </div>
 
-      {toast && (
-        <div className={`settings-alert ${toast.type}`} style={{ margin: 0 }}>
-          {toast.text}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <AnimatedStatusBanner
+            key={toast.text}
+            type={toast.type === 'error' ? 'error' : 'success'}
+            onDismiss={() => setToast(null)}
+          >
+            {toast.text}
+          </AnimatedStatusBanner>
+        )}
+      </AnimatePresence>
 
       {/* 4 Summary KPI Cards */}
       <div className="ar-kpi-grid">
         <div className="att-kpi-card">
           <span className="att-kpi-label">Total Requests</span>
-          <strong className="att-kpi-value">{summary.totalRequests}</strong>
+          <strong className="att-kpi-value">
+            <CountUp to={summary.totalRequests} />
+          </strong>
           <span className="att-kpi-sub" style={{ color: '#64748B' }}>All registered employees</span>
         </div>
         <div className="att-kpi-card orange">
           <span className="att-kpi-label">Pending Requests</span>
-          <strong className="att-kpi-value">{summary.pendingRequests}</strong>
+          <strong className="att-kpi-value">
+            <CountUp to={summary.pendingRequests} />
+          </strong>
           <span className="att-kpi-sub" style={{ color: '#C2410C' }}>Awaiting admin approval</span>
         </div>
         <div className="att-kpi-card green">
           <span className="att-kpi-label">Approved Requests</span>
-          <strong className="att-kpi-value">{summary.approvedRequests}</strong>
+          <strong className="att-kpi-value">
+            <CountUp to={summary.approvedRequests} />
+          </strong>
           <span className="att-kpi-sub">Active portal access</span>
         </div>
         <div className="att-kpi-card red">
           <span className="att-kpi-label">Rejected Requests</span>
-          <strong className="att-kpi-value">{summary.rejectedRequests}</strong>
+          <strong className="att-kpi-value">
+            <CountUp to={summary.rejectedRequests} />
+          </strong>
           <span className="att-kpi-sub" style={{ color: '#DC2626' }}>Access denied</span>
         </div>
       </div>
@@ -229,12 +250,10 @@ export default function AdminAccessRequestsPanel({ onRequestsChanged }) {
         </div>
 
         {loading && requests.length === 0 ? (
-          <div className="emp-loading-card">
-            <div className="emp-spinner" />
-            <p>Loading employee access requests...</p>
-          </div>
+          <SkeletonTable rows={4} columns={6} />
         ) : requests.length === 0 ? (
           <div className="dept-empty-panel" style={{ padding: '26px' }}>
+            <EmptyStateIllustration variant="requests" size={96} />
             <h4>No matching access requests</h4>
             <p>
               {filterStatus !== 'All' || searchQuery.trim()

@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { CountUp, WORKLY_EASE } from './MotionPrimitives';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -102,9 +104,39 @@ export default function PerformanceVisuals({ report, trend = [] }) {
             <div className="perf-stacked-bar">
               {att.hasAttendanceData ? (
                 <>
-                  {presentPctBar > 0 && <div className="bar-seg green" style={{ width: `${presentPctBar}%` }} title={`Present: ${creditedPresent}d`} />}
-                  {leavePctBar > 0 && <div className="bar-seg blue" style={{ width: `${leavePctBar}%` }} title={`Approved Leave: ${leaveDays}d`} />}
-                  {absentPctBar > 0 && <div className="bar-seg red" style={{ width: `${absentPctBar}%` }} title={`Absent: ${absent}d`} />}
+                  {presentPctBar > 0 && (
+                    <motion.div
+                      className="bar-seg green"
+                      style={{ width: `${presentPctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, ease: WORKLY_EASE }}
+                      title={`Present: ${creditedPresent}d`}
+                    />
+                  )}
+                  {leavePctBar > 0 && (
+                    <motion.div
+                      className="bar-seg blue"
+                      style={{ width: `${leavePctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, delay: 0.08, ease: WORKLY_EASE }}
+                      title={`Approved Leave: ${leaveDays}d`}
+                    />
+                  )}
+                  {absentPctBar > 0 && (
+                    <motion.div
+                      className="bar-seg red"
+                      style={{ width: `${absentPctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, delay: 0.14, ease: WORKLY_EASE }}
+                      title={`Absent: ${absent}d`}
+                    />
+                  )}
                 </>
               ) : (
                 <div className="bar-seg muted" style={{ width: '100%' }} />
@@ -141,9 +173,39 @@ export default function PerformanceVisuals({ report, trend = [] }) {
             <div className="perf-stacked-bar">
               {totalTasks > 0 ? (
                 <>
-                  {compPctBar > 0 && <div className="bar-seg green" style={{ width: `${compPctBar}%` }} title={`Completed: ${tsk.completedTasks}`} />}
-                  {progPctBar > 0 && <div className="bar-seg orange" style={{ width: `${progPctBar}%` }} title={`In Progress: ${tsk.inProgressTasks}`} />}
-                  {pendPctBar > 0 && <div className="bar-seg slate" style={{ width: `${pendPctBar}%` }} title={`Pending: ${tsk.pendingTasks}`} />}
+                  {compPctBar > 0 && (
+                    <motion.div
+                      className="bar-seg green"
+                      style={{ width: `${compPctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, ease: WORKLY_EASE }}
+                      title={`Completed: ${tsk.completedTasks}`}
+                    />
+                  )}
+                  {progPctBar > 0 && (
+                    <motion.div
+                      className="bar-seg orange"
+                      style={{ width: `${progPctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, delay: 0.08, ease: WORKLY_EASE }}
+                      title={`In Progress: ${tsk.inProgressTasks}`}
+                    />
+                  )}
+                  {pendPctBar > 0 && (
+                    <motion.div
+                      className="bar-seg slate"
+                      style={{ width: `${pendPctBar}%`, transformOrigin: 'left' }}
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: 0.55, delay: 0.14, ease: WORKLY_EASE }}
+                      title={`Pending: ${tsk.pendingTasks}`}
+                    />
+                  )}
                 </>
               ) : (
                 <div className="bar-seg muted" style={{ width: '100%' }} />
@@ -170,7 +232,13 @@ export default function PerformanceVisuals({ report, trend = [] }) {
           </div>
 
           <div className="perf-score-dial">
-            <div className="perf-score-number">{overall.overallDisplay}</div>
+            <div className="perf-score-number">
+              {typeof overall.overallScore === 'number' ? (
+                <CountUp to={overall.overallScore} decimals={overall.overallScore % 1 === 0 ? 0 : 1} suffix="%" />
+              ) : (
+                overall.overallDisplay
+              )}
+            </div>
             <div className="perf-score-sub">Weighting: {overall.weightingApplied}</div>
           </div>
 
@@ -213,29 +281,41 @@ export default function PerformanceVisuals({ report, trend = [] }) {
               })}
 
               {buildPolyline('attendancePercentage') && (
-                <polyline
+                <motion.polyline
                   fill="none"
                   stroke="#10B981"
                   strokeWidth="2"
                   strokeDasharray="4 3"
                   points={buildPolyline('attendancePercentage')}
+                  initial={{ pathLength: 0, opacity: 0 }}
+                  whileInView={{ pathLength: 1, opacity: 1 }}
+                  viewport={{ once: true, amount: 0.25 }}
+                  transition={{ duration: 0.8, ease: WORKLY_EASE }}
                 />
               )}
               {buildPolyline('taskCompletionPercentage') && (
-                <polyline
+                <motion.polyline
                   fill="none"
                   stroke="#F87524"
                   strokeWidth="2"
                   strokeDasharray="2 2"
                   points={buildPolyline('taskCompletionPercentage')}
+                  initial={{ pathLength: 0, opacity: 0 }}
+                  whileInView={{ pathLength: 1, opacity: 1 }}
+                  viewport={{ once: true, amount: 0.25 }}
+                  transition={{ duration: 0.8, delay: 0.1, ease: WORKLY_EASE }}
                 />
               )}
               {buildPolyline('overallScore') && (
-                <polyline
+                <motion.polyline
                   fill="none"
                   stroke="#242052"
                   strokeWidth="2.8"
                   points={buildPolyline('overallScore')}
+                  initial={{ pathLength: 0, opacity: 0 }}
+                  whileInView={{ pathLength: 1, opacity: 1 }}
+                  viewport={{ once: true, amount: 0.25 }}
+                  transition={{ duration: 0.9, delay: 0.16, ease: WORKLY_EASE }}
                 />
               )}
 

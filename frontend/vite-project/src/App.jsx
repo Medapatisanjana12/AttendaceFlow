@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { AnimatePresence, motion } from 'motion/react';
 import AdminDashboard from './components/AdminDashboard';
 import UserDashboard from './components/UserDashboard';
 import LandingPage from './components/LandingPage';
 import AuthModal from './components/AuthModal';
+import { WORKLY_EASE } from './components/MotionPrimitives';
 import { API_BASE_URL } from './config';
 import {
   ADMIN_TAB_PATHS,
@@ -288,8 +290,16 @@ export default function App() {
 
   if (restoringSession && (route.kind === 'admin' || route.kind === 'employee')) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F8FAFC', color: '#242052', fontWeight: '600' }}>
-        Restoring secure session...
+      <div className="workly-session-loader">
+        <motion.div
+          className="workly-session-card"
+          initial={{ opacity: 0, scale: 0.96, y: 8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ duration: 0.25, ease: WORKLY_EASE }}
+        >
+          <div className="emp-spinner" />
+          <span>Restoring secure session...</span>
+        </motion.div>
       </div>
     );
   }
@@ -312,6 +322,13 @@ export default function App() {
     );
   }
 
+  const pageTransitionProps = {
+    initial: { opacity: 0, y: 8 },
+    animate: { opacity: 1, y: 0 },
+    exit: { opacity: 0, y: -6 },
+    transition: { duration: 0.22, ease: WORKLY_EASE },
+  };
+
   if (route.kind === 'not_found') {
     const fallbackHome =
       currentUser?.role === 'admin'
@@ -320,58 +337,73 @@ export default function App() {
           ? '/user/dashboard'
           : '/';
     return (
-      <NotFoundView
-        currentPath={route.path}
-        currentUser={currentUser}
-        onGoHome={() => navigateTo(fallbackHome)}
-        onGoBack={() => window.history.back()}
-      />
+      <AnimatePresence mode="wait">
+        <motion.div key="page-not-found" {...pageTransitionProps}>
+          <NotFoundView
+            currentPath={route.path}
+            currentUser={currentUser}
+            onGoHome={() => navigateTo(fallbackHome)}
+            onGoBack={() => window.history.back()}
+          />
+        </motion.div>
+      </AnimatePresence>
     );
   }
 
-  if (currentUser?.role === 'admin' && route.kind === 'admin') {
-    return (
-      <AdminDashboard
-        adminUser={currentUser}
-        onUpdateAdmin={(updated) => {
-          if (updated?.token) {
-            localStorage.setItem(AUTH_TOKEN_KEY, updated.token);
-            axios.defaults.headers.common['Authorization'] = `Bearer ${updated.token}`;
-          }
-          setCurrentUser((prev) => ({ ...prev, ...(updated?.user || updated), ...(updated?.token ? { token: updated.token } : {}) }));
-        }}
-        onLogout={handleLogout}
-        routeTab={route.tab || 'dashboard'}
-        onNavigateTab={(tab) => navigateTo(ADMIN_TAB_PATHS[tab] || '/admin/dashboard')}
-      />
-    );
-  }
-
-  if (currentUser?.role === 'user' && route.kind === 'employee') {
-    return (
-      <UserDashboard
-        userEmail={currentUser.email}
-        currentUser={currentUser}
-        onLogout={handleLogout}
-        routeTab={route.tab || 'tasks'}
-        onNavigateSection={(sec) => navigateTo(EMPLOYEE_TAB_PATHS[sec] || '/user/dashboard')}
-      />
-    );
-  }
+  const activeSurfaceKey =
+    currentUser?.role === 'admin' && route.kind === 'admin'
+      ? 'portal-admin'
+      : currentUser?.role === 'user' && route.kind === 'employee'
+        ? 'portal-user'
+        : 'portal-landing';
 
   return (
-    <>
-      <LandingPage onOpenAuth={handleOpenAuth} currentUser={currentUser} onLogout={handleLogout} />
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={handleCloseAuth}
-        initialPortal={authModalPortal}
-        adminOnly={adminOnly}
-        initialRegisterMode={initialRegisterMode}
-        initialResetToken={resetToken}
-        onResetCompleted={handleResetSuccessNavigate}
-        onLoginSuccess={handleLoginSuccess}
-      />
-    </>
+    <AnimatePresence mode="wait">
+      {activeSurfaceKey === 'portal-admin' ? (
+        <motion.div key="portal-admin" {...pageTransitionProps}>
+          <AdminDashboard
+            adminUser={currentUser}
+            onUpdateAdmin={(updated) => {
+              if (updated?.token) {
+                localStorage.setItem(AUTH_TOKEN_KEY, updated.token);
+                axios.defaults.headers.common['Authorization'] = `Bearer ${updated.token}`;
+              }
+              setCurrentUser((prev) => ({
+                ...prev,
+                ...(updated?.user || updated),
+                ...(updated?.token ? { token: updated.token } : {}),
+              }));
+            }}
+            onLogout={handleLogout}
+            routeTab={route.tab || 'dashboard'}
+            onNavigateTab={(tab) => navigateTo(ADMIN_TAB_PATHS[tab] || '/admin/dashboard')}
+          />
+        </motion.div>
+      ) : activeSurfaceKey === 'portal-user' ? (
+        <motion.div key="portal-user" {...pageTransitionProps}>
+          <UserDashboard
+            userEmail={currentUser.email}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            routeTab={route.tab || 'tasks'}
+            onNavigateSection={(sec) => navigateTo(EMPLOYEE_TAB_PATHS[sec] || '/user/dashboard')}
+          />
+        </motion.div>
+      ) : (
+        <motion.div key="portal-landing" {...pageTransitionProps}>
+          <LandingPage onOpenAuth={handleOpenAuth} currentUser={currentUser} onLogout={handleLogout} />
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            onClose={handleCloseAuth}
+            initialPortal={authModalPortal}
+            adminOnly={adminOnly}
+            initialRegisterMode={initialRegisterMode}
+            initialResetToken={resetToken}
+            onResetCompleted={handleResetSuccessNavigate}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

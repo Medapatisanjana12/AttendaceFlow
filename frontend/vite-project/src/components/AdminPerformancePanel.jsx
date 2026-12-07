@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import PerformanceVisuals, { formatMonthLabel, getPerfBadgeStyle } from './PerformanceVisuals';
+import { CountUp, SkeletonTable } from './MotionPrimitives';
 
 const MONTH_OPTIONS = [
   { value: 1, label: 'January' },
@@ -111,33 +112,39 @@ export default function AdminPerformancePanel({ departments = [] }) {
       <div className="perf-admin-kpi-grid">
         <div className="lv-balance-card">
           <span className="lv-bal-label">Total Employees</span>
-          <strong className="lv-bal-val navy">{summary.totalEmployees}</strong>
+          <strong className="lv-bal-val navy"><CountUp to={summary.totalEmployees} /></strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Average Attendance %</span>
           <strong className="lv-bal-val green">
-            {summary.averageAttendancePercentage !== null ? `${summary.averageAttendancePercentage}%` : 'N/A'}
+            {summary.averageAttendancePercentage !== null ? (
+              <CountUp to={Number(summary.averageAttendancePercentage)} decimals={1} suffix="%" />
+            ) : 'N/A'}
           </strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Average Task Completion %</span>
           <strong className="lv-bal-val orange">
-            {summary.averageTaskCompletionPercentage !== null ? `${summary.averageTaskCompletionPercentage}%` : 'No Task Data'}
+            {summary.averageTaskCompletionPercentage !== null ? (
+              <CountUp to={Number(summary.averageTaskCompletionPercentage)} decimals={1} suffix="%" />
+            ) : 'No Task Data'}
           </strong>
         </div>
         <div className="lv-balance-card highlight">
           <span className="lv-bal-label">Average Overall Score</span>
           <strong className="lv-bal-val navy">
-            {summary.averageOverallScore !== null ? `${summary.averageOverallScore}%` : 'No Data'}
+            {summary.averageOverallScore !== null ? (
+              <CountUp to={Number(summary.averageOverallScore)} decimals={1} suffix="%" />
+            ) : 'No Data'}
           </strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Excellent Performers</span>
-          <strong className="lv-bal-val green">{summary.excellentCount}</strong>
+          <strong className="lv-bal-val green"><CountUp to={summary.excellentCount} /></strong>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Needs Improvement</span>
-          <strong className="lv-bal-val red">{summary.needsImprovementCount}</strong>
+          <strong className="lv-bal-val red"><CountUp to={summary.needsImprovementCount} /></strong>
         </div>
       </div>
 
@@ -182,10 +189,7 @@ export default function AdminPerformancePanel({ departments = [] }) {
       {/* Employee Performance Table */}
       <div className="lv-table-card">
         {loading && rows.length === 0 ? (
-          <div className="emp-loading-card">
-            <div className="emp-spinner" />
-            <p>Calculating employee monthly performance...</p>
-          </div>
+          <SkeletonTable rows={4} columns={6} />
         ) : rows.length === 0 ? (
           <div className="emp-empty-box">
             <h3>No performance records match filters</h3>

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
+import { AnimatePresence, motion } from 'motion/react';
 import socket from '../socket';
 import { API_BASE_URL, BACKEND_URL } from '../config';
 import { getTaskDeadlineInfo, getDeadlineMetStatus } from '../utils/timerUtils';
@@ -7,6 +8,13 @@ import { formatFileSize, formatDate, getFileTypeBadge } from './AttachmentManage
 import EmployeeAttendanceSection from './EmployeeAttendanceSection';
 import EmployeeLeavesSection from './EmployeeLeavesSection';
 import EmployeePerformanceSection from './EmployeePerformanceSection';
+import {
+  AnimatedStatusBanner,
+  CountUp,
+  EmptyStateIllustration,
+  SkeletonCards,
+  WORKLY_EASE,
+} from './MotionPrimitives';
 
 const API_URL = API_BASE_URL;
 
@@ -549,91 +557,151 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           <div className="emp-nav-group-label">WORKSPACE VIEWS</div>
 
           {/* 1. Personal Details */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'personal' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('personal');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'personal' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">Personal Details</span>
-          </button>
+          </motion.button>
 
           {/* 2. Assigned Tasks */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'tasks' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('tasks');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'tasks' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">Assigned Tasks</span>
             {stats.pending > 0 && (
               <span className="emp-nav-count-badge" title={`${stats.pending} pending tasks`}>
                 {stats.pending}
               </span>
             )}
-          </button>
+          </motion.button>
 
           {/* 3. Assigned Task Documents */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'documents' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('documents');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'documents' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">Assigned Task Documents</span>
             {combinedDocuments.length > 0 && (
               <span className="emp-nav-count-badge neutral">
                 {combinedDocuments.length}
               </span>
             )}
-          </button>
+          </motion.button>
 
           {/* 4. Attendance (GPS + QR Verification) */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'attendance' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('attendance');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'attendance' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">Attendance (GPS + QR)</span>
-          </button>
+          </motion.button>
 
           {/* 5. My Leaves */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'leaves' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('leaves');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'leaves' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">My Leaves</span>
             {unreadLeaveCount > 0 && (
               <span className="emp-nav-count-badge" title={`${unreadLeaveCount} unread leave notification(s)`}>
                 {unreadLeaveCount}
               </span>
             )}
-          </button>
+          </motion.button>
 
           {/* 6. My Performance */}
-          <button
+          <motion.button
             type="button"
             className={`emp-nav-item ${activeSection === 'performance' ? 'active' : ''}`}
+            whileHover={{ x: 2 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setActiveSection('performance');
               setMobileMenuOpen(false);
             }}
           >
+            {activeSection === 'performance' && (
+              <motion.span
+                layoutId="empSidebarActiveIndicator"
+                className="emp-nav-active-bar"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                aria-hidden="true"
+              />
+            )}
             <span className="emp-nav-label">My Performance</span>
-          </button>
+          </motion.button>
         </nav>
 
         {/* Sidebar Footer with Logout */}
@@ -693,6 +761,14 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
 
         {/* View Content */}
         <div className="emp-viewport-content">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeSection}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: WORKLY_EASE }}
+            >
           {/* ====================================================
               VIEW 1: PERSONAL DETAILS VIEW
               ==================================================== */}
@@ -901,25 +977,30 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
               <div className="emp-stats-grid">
                 <div className="emp-stat-tile">
                   <span className="stat-label">Total Assigned</span>
-                  <strong className="stat-number">{stats.total}</strong>
+                  <strong className="stat-number"><CountUp to={stats.total} /></strong>
                 </div>
                 <div className="emp-stat-tile">
                   <span className="stat-label">To Do (Pending)</span>
-                  <strong className="stat-number stat-pending">{stats.pending}</strong>
+                  <strong className="stat-number stat-pending"><CountUp to={stats.pending} /></strong>
                 </div>
                 <div className="emp-stat-tile">
                   <span className="stat-label">In Progress</span>
-                  <strong className="stat-number stat-inprogress">{stats.inProgress}</strong>
+                  <strong className="stat-number stat-inprogress"><CountUp to={stats.inProgress} /></strong>
                 </div>
                 <div className="emp-stat-tile">
                   <span className="stat-label">Completed</span>
-                  <strong className="stat-number stat-completed">{stats.completed}</strong>
+                  <strong className="stat-number stat-completed"><CountUp to={stats.completed} /></strong>
                 </div>
                 <div className="emp-stat-tile stat-tile-progress">
                   <span className="stat-label">Completion Rate</span>
-                  <strong className="stat-number">{stats.percent}%</strong>
+                  <strong className="stat-number"><CountUp to={stats.percent} suffix="%" /></strong>
                   <div className="stat-progress-bar">
-                    <div className="stat-progress-fill" style={{ width: `${stats.percent}%` }} />
+                    <motion.div
+                      className="stat-progress-fill"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${stats.percent}%` }}
+                      transition={{ duration: 0.7, ease: WORKLY_EASE }}
+                    />
                   </div>
                 </div>
               </div>
@@ -943,12 +1024,10 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
 
               {/* Task Cards List */}
               {loadingTasks && tasks.length === 0 ? (
-                <div className="emp-loading-card">
-                  <div className="emp-spinner" />
-                  <p>Loading assigned tasks...</p>
-                </div>
+                <SkeletonCards count={3} />
               ) : filteredTasks.length === 0 ? (
                 <div className="emp-empty-box">
+                  <EmptyStateIllustration variant="tasks" size={104} />
                   <h3>No tasks match your filter</h3>
                   <p>
                     {tasks.length === 0
@@ -1207,11 +1286,17 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                           </div>
 
                           {/* Feedback Banner */}
-                          {feedback && (
-                            <div className={`emp-feedback-alert ${feedback.type}`}>
-                              {feedback.text}
-                            </div>
-                          )}
+                          <AnimatePresence>
+                            {feedback && (
+                              <AnimatedStatusBanner
+                                key={feedback.text}
+                                type={feedback.type === 'error' ? 'error' : 'success'}
+                                style={{ marginBottom: 10 }}
+                              >
+                                {feedback.text}
+                              </AnimatedStatusBanner>
+                            )}
+                          </AnimatePresence>
 
                           {/* File Selection Controls */}
                           <div className="upload-controls-row">
@@ -1372,12 +1457,10 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
 
               {/* Documents List */}
               {loadingOfficialDocs && combinedDocuments.length === 0 ? (
-                <div className="emp-loading-card">
-                  <div className="emp-spinner" />
-                  <p>Loading assigned documents...</p>
-                </div>
+                <SkeletonCards count={3} />
               ) : combinedDocuments.length === 0 ? (
                 <div className="emp-empty-box">
+                  <EmptyStateIllustration variant="documents" size={104} />
                   <h3>No documents found</h3>
                   <p>
                     {docSearchQuery || docFilterCategory !== 'All'
@@ -1387,10 +1470,16 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                 </div>
               ) : (
                 <div className="emp-documents-grid">
-                  {combinedDocuments.map((doc) => {
+                  {combinedDocuments.map((doc, docIdx) => {
                     const badge = getFileTypeBadge(doc.fileType, doc.name);
                     return (
-                      <div key={doc.id} className="emp-doc-card">
+                      <motion.div
+                        key={doc.id}
+                        className="emp-doc-card"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.25, delay: Math.min(docIdx * 0.04, 0.24), ease: WORKLY_EASE }}
+                      >
                         <div className="doc-card-top">
                           <span
                             className="doc-type-icon-pill"
@@ -1457,7 +1546,7 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
                             Download
                           </a>
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -1486,6 +1575,8 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           {activeSection === 'performance' && (
             <EmployeePerformanceSection currentUser={currentUser} />
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </main>
     </div>

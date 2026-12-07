@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import PerformanceVisuals, { formatMonthLabel, getPerfBadgeStyle } from './PerformanceVisuals';
+import { CountUp, SkeletonStatsRow } from './MotionPrimitives';
 
 const MONTH_OPTIONS = [
   { value: 1, label: 'January' },
@@ -79,17 +80,18 @@ export default function EmployeePerformanceSection({ currentUser }) {
       {error && <div className="lv-form-alert error">{error}</div>}
 
       {loading && !report ? (
-        <div className="emp-loading-card">
-          <div className="emp-spinner" />
-          <p>Calculating performance metrics for {formatMonthLabel(month, year)}...</p>
-        </div>
+        <SkeletonStatsRow count={4} />
       ) : report ? (
         <>
           {/* Top KPI Summary Cards */}
           <div className="lv-balance-grid">
             <div className="lv-balance-card highlight">
               <span className="lv-bal-label">Overall Score ({formatMonthLabel(month, year)})</span>
-              <strong className="lv-bal-val navy">{report.overall.overallDisplay}</strong>
+              <strong className="lv-bal-val navy">
+                {typeof report.overall.overallScore === 'number' ? (
+                  <CountUp to={report.overall.overallScore} decimals={report.overall.overallScore % 1 === 0 ? 0 : 1} suffix="%" />
+                ) : report.overall.overallDisplay}
+              </strong>
               <span
                 className="perf-cat-badge"
                 style={{ backgroundColor: catStyle.bg, color: catStyle.color, border: `1px solid ${catStyle.border}`, width: 'fit-content', marginTop: 4 }}
@@ -100,7 +102,11 @@ export default function EmployeePerformanceSection({ currentUser }) {
 
             <div className="lv-balance-card">
               <span className="lv-bal-label">Attendance Percentage</span>
-              <strong className="lv-bal-val green">{report.attendance.attendanceDisplay}</strong>
+              <strong className="lv-bal-val green">
+                {typeof report.attendance.attendancePercentage === 'number' ? (
+                  <CountUp to={report.attendance.attendancePercentage} decimals={report.attendance.attendancePercentage % 1 === 0 ? 0 : 1} suffix="%" />
+                ) : report.attendance.attendanceDisplay}
+              </strong>
               <span className="lv-bal-sub">
                 {report.attendance.presentDays} present / {report.attendance.eligibleWorkingDays} eligible days
               </span>
@@ -108,7 +114,11 @@ export default function EmployeePerformanceSection({ currentUser }) {
 
             <div className="lv-balance-card">
               <span className="lv-bal-label">Task Completion Percentage</span>
-              <strong className="lv-bal-val orange">{report.tasks.taskDisplay}</strong>
+              <strong className="lv-bal-val orange">
+                {typeof report.tasks.taskCompletionPercentage === 'number' ? (
+                  <CountUp to={report.tasks.taskCompletionPercentage} decimals={report.tasks.taskCompletionPercentage % 1 === 0 ? 0 : 1} suffix="%" />
+                ) : report.tasks.taskDisplay}
+              </strong>
               <span className="lv-bal-sub">
                 {report.tasks.completedTasks} done • {report.tasks.pendingTasks + report.tasks.inProgressTasks} open ({report.tasks.overdueTasks} overdue)
               </span>
@@ -116,7 +126,9 @@ export default function EmployeePerformanceSection({ currentUser }) {
 
             <div className="lv-balance-card">
               <span className="lv-bal-label">Working Hours Logged</span>
-              <strong className="lv-bal-val navy">{report.attendance.totalWorkingHours} hrs</strong>
+              <strong className="lv-bal-val navy">
+                <CountUp to={Number(report.attendance.totalWorkingHours || 0)} decimals={1} suffix=" hrs" />
+              </strong>
               <span className="lv-bal-sub">Avg {report.attendance.averageWorkingHoursPerDay} hrs / present day</span>
             </div>
           </div>

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
+import { AnimatePresence } from 'motion/react';
 import socket from '../socket';
 import { API_BASE_URL } from '../config';
+import { AnimatedStatusBanner, CountUp } from './MotionPrimitives';
 
 function getLeaveStatusClass(status = '') {
   switch (String(status).toLowerCase()) {
@@ -244,12 +246,18 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
         </button>
       </div>
 
-      {toast && (
-        <div className={`lv-toast ${toast.type === 'error' ? 'error' : 'success'}`}>
-          <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)}>Dismiss</button>
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <AnimatedStatusBanner
+            key={toast.text}
+            type={toast.type === 'error' ? 'error' : 'success'}
+            onDismiss={() => setToast(null)}
+            style={{ marginBottom: 14 }}
+          >
+            {toast.text}
+          </AnimatedStatusBanner>
+        )}
+      </AnimatePresence>
 
       {/* Unread Notifications Banner */}
       {unreadNotifications.length > 0 && (
@@ -275,22 +283,46 @@ export default function EmployeeLeavesSection({ currentUser, onNotificationsUpda
       <div className="lv-balance-grid">
         <div className="lv-balance-card">
           <span className="lv-bal-label">Annual Leave Entitlement</span>
-          <strong className="lv-bal-val navy">{balance.annualEntitlementDays} days</strong>
+          <strong className="lv-bal-val navy">
+            <CountUp
+              to={Number(balance.annualEntitlementDays || 0)}
+              decimals={Number(balance.annualEntitlementDays || 0) % 1 === 0 ? 0 : 1}
+              suffix=" days"
+            />
+          </strong>
           <span className="lv-bal-sub">{balance.employeeCategory} • {balance.leaveYear}</span>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Approved Leave</span>
-          <strong className="lv-bal-val orange">{balance.approvedLeaveDays} days</strong>
+          <strong className="lv-bal-val orange">
+            <CountUp
+              to={Number(balance.approvedLeaveDays || 0)}
+              decimals={Number(balance.approvedLeaveDays || 0) % 1 === 0 ? 0 : 1}
+              suffix=" days"
+            />
+          </strong>
           <span className="lv-bal-sub">Deducted from annual limit</span>
         </div>
         <div className="lv-balance-card">
           <span className="lv-bal-label">Pending Leave</span>
-          <strong className="lv-bal-val amber">{balance.pendingLeaveDays} days</strong>
+          <strong className="lv-bal-val amber">
+            <CountUp
+              to={Number(balance.pendingLeaveDays || 0)}
+              decimals={Number(balance.pendingLeaveDays || 0) % 1 === 0 ? 0 : 1}
+              suffix=" days"
+            />
+          </strong>
           <span className="lv-bal-sub">Reserved while pending review</span>
         </div>
         <div className="lv-balance-card highlight">
           <span className="lv-bal-label">Available Leave Balance</span>
-          <strong className="lv-bal-val green">{balance.availableLeaveBalance} days</strong>
+          <strong className="lv-bal-val green">
+            <CountUp
+              to={Number(balance.availableLeaveBalance || 0)}
+              decimals={Number(balance.availableLeaveBalance || 0) % 1 === 0 ? 0 : 1}
+              suffix=" days"
+            />
+          </strong>
           <span className="lv-bal-sub">Entitlement &minus; Approved &minus; Pending</span>
         </div>
       </div>

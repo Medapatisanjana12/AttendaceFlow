@@ -2,6 +2,7 @@ import './instrument';
 import * as Sentry from '@sentry/react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MotionConfig } from 'motion/react';
 // import './index.css'
 import App from './App.jsx';
 import './App.css';
@@ -14,6 +15,8 @@ createRoot(document.getElementById('root'), {
   onRecoverableError: Sentry.reactErrorHandler(),
 }).render(
   <StrictMode>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <App />
+    </MotionConfig>
   </StrictMode>
 );

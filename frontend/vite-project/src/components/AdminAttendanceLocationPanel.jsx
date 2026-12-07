@@ -3,6 +3,7 @@ import axios from 'axios';
 import socket from '../socket';
 import { supabase, isSupabaseFrontendConfigured } from '../supabaseClient';
 import { API_BASE_URL } from '../config';
+import { CountUp, EmptyStateIllustration } from './MotionPrimitives';
 
 export default function AdminAttendanceLocationPanel() {
   const [office, setOffice] = useState(null);
@@ -874,32 +875,32 @@ export default function AdminAttendanceLocationPanel() {
       <div className="attendance-kpi-grid-6">
         <div className="att-kpi-card">
           <span className="att-kpi-label">Total Present</span>
-          <strong className="att-kpi-value">{kpis.totalPresent}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.totalPresent} /></strong>
           <span className="att-kpi-sub">Checked-in staff</span>
         </div>
         <div className="att-kpi-card green">
           <span className="att-kpi-label">On-Time Arrivals</span>
-          <strong className="att-kpi-value">{kpis.onTimeArrivals}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.onTimeArrivals} /></strong>
           <span className="att-kpi-sub">&le; {timings.officeStartDisplay || '10:00 AM'}</span>
         </div>
         <div className="att-kpi-card orange">
           <span className="att-kpi-label">Late Arrivals</span>
-          <strong className="att-kpi-value">{kpis.lateArrivals}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.lateArrivals} /></strong>
           <span className="att-kpi-sub">&gt; {timings.officeStartDisplay || '10:00 AM'}</span>
         </div>
         <div className="att-kpi-card red">
           <span className="att-kpi-label">Early Departures</span>
-          <strong className="att-kpi-value">{kpis.earlyDepartures}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.earlyDepartures} /></strong>
           <span className="att-kpi-sub">&lt; {timings.officeEndDisplay || '7:00 PM'}</span>
         </div>
         <div className="att-kpi-card green">
           <span className="att-kpi-label">Complete Attendance</span>
-          <strong className="att-kpi-value">{kpis.completeAttendance}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.completeAttendance} /></strong>
           <span className="att-kpi-sub">Check-in & Check-out</span>
         </div>
         <div className="att-kpi-card">
           <span className="att-kpi-label">Missing Check-out</span>
-          <strong className="att-kpi-value">{kpis.missingCheckout}</strong>
+          <strong className="att-kpi-value"><CountUp to={kpis.missingCheckout} /></strong>
           <span className="att-kpi-sub">Awaiting checkout</span>
         </div>
       </div>
@@ -976,6 +977,7 @@ export default function AdminAttendanceLocationPanel() {
 
         {dashboardRecords.length === 0 ? (
           <div className="dept-empty-panel" style={{ padding: '24px' }}>
+            <EmptyStateIllustration variant="attendance" size={96} />
             <h4>No matching attendance records</h4>
             <p>Employee check-ins and check-outs verified via GPS + Permanent Office QR will appear here with automatic On Time / Late / Early evaluation.</p>
           </div>
