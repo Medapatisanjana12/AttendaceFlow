@@ -17,18 +17,129 @@ import HrdCategoryFormFields, {
   createDefaultReferences,
 } from './HrdCategoryFormFields';
 
+function AdminNavIcon({ id }) {
+  const props = {
+    width: 18,
+    height: 18,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    className: 'nav-icon',
+    'aria-hidden': true,
+  };
+
+  switch (id) {
+    case 'dashboard':
+      return (
+        <svg {...props}>
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+      );
+    case 'accessRequests':
+      return (
+        <svg {...props}>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="8.5" cy="7" r="4" />
+          <polyline points="17 11 19 13 23 9" />
+        </svg>
+      );
+    case 'attendance':
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="9" />
+          <polyline points="12 7 12 12 15.5 14" />
+        </svg>
+      );
+    case 'leaves':
+      return (
+        <svg {...props}>
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+      );
+    case 'performance':
+      return (
+        <svg {...props}>
+          <line x1="18" y1="20" x2="18" y2="10" />
+          <line x1="12" y1="20" x2="12" y2="4" />
+          <line x1="6" y1="20" x2="6" y2="14" />
+        </svg>
+      );
+    case 'departments':
+      return (
+        <svg {...props}>
+          <path d="M3 21h18" />
+          <path d="M5 21V7l7-4 7 4v14" />
+          <path d="M9 21v-6h6v6" />
+        </svg>
+      );
+    case 'directory':
+      return (
+        <svg {...props}>
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case 'documents':
+      return (
+        <svg {...props}>
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        </svg>
+      );
+    case 'allocation':
+      return (
+        <svg {...props}>
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <polyline points="9 15 11 17 15 13" />
+        </svg>
+      );
+  }
+}
+
 export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, routeTab, onNavigateTab }) {
   // Navigation State synced with URL route
   const [activeTab, setActiveTabState] = useState(routeTab || 'dashboard'); // 'dashboard' | 'attendance' | 'departments' | 'directory' | 'documents' | 'allocation' | 'submissions'
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     if (routeTab && routeTab !== activeTab) {
       setActiveTabState(routeTab);
     }
+    setMobileNavOpen(false);
   }, [routeTab]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileNavOpen]);
 
   const setActiveTab = (nextTab) => {
     setActiveTabState(nextTab);
+    setMobileNavOpen(false);
     if (onNavigateTab) onNavigateTab(nextTab);
   };
   const [departments, setDepartments] = useState([]);
@@ -732,12 +843,62 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
     return matchesStatus && matchesUser && matchesSearch;
   });
 
+  const adminNavItems = [
+    { id: 'dashboard', label: 'Dashboard', badge: tasks.length, badgeClass: '' },
+    {
+      id: 'accessRequests',
+      label: 'Employee Access Requests',
+      badge: pendingAccessCount > 0 ? pendingAccessCount : null,
+      badgeClass: 'orange',
+      badgeTitle: `${pendingAccessCount} pending employee registration request(s)`,
+    },
+    { id: 'attendance', label: 'Attendance Logs', badge: 'Live', badgeClass: 'live' },
+    {
+      id: 'leaves',
+      label: 'Leave Management',
+      badge: pendingLeavesCount > 0 ? pendingLeavesCount : null,
+      badgeClass: 'orange',
+      badgeTitle: `${pendingLeavesCount} pending leave request(s)`,
+    },
+    { id: 'performance', label: 'Employee Performance' },
+    {
+      id: 'departments',
+      label: 'Departments',
+      badge: departments.filter((d) => d.status !== 'Archived').length,
+      badgeClass: '',
+    },
+    { id: 'directory', label: 'Employee Directory', badge: userModules.length, badgeClass: '' },
+    {
+      id: 'documents',
+      label: 'Employee Documents',
+      badge: userModules.reduce((acc, m) => acc + (m.documentsCount || 0), 0),
+      badgeClass: 'blue',
+    },
+    { id: 'allocation', label: 'Task Allocation' },
+    {
+      id: 'submissions',
+      label: 'Work Submissions',
+      badge: submissionsList.length > 0 ? submissionsList.length : null,
+      badgeClass: 'orange',
+    },
+  ];
+
   return (
     <div className="admin-formal-layout">
+      {/* Mobile Sidebar Backdrop Overlay */}
+      <div
+        className={`admin-drawer-backdrop ${mobileNavOpen ? 'open' : ''}`}
+        onClick={() => setMobileNavOpen(false)}
+        aria-hidden="true"
+      />
+
       {/* =====================================================
-          1. LEFT NAVIGATION SIDEBAR
+          1. LEFT NAVIGATION SIDEBAR (Desktop Fixed / Mobile Drawer)
       ===================================================== */}
-      <aside className="admin-sidebar">
+      <aside
+        className={`admin-sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}
+        aria-label="Administrator navigation"
+      >
         <div className="admin-sidebar-top">
           {/* Brand Logo Header */}
           <div className="admin-sidebar-brand">
@@ -746,109 +907,41 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
               <span className="brand-title">Workly</span>
               <span className="brand-badge">Enterprise Admin</span>
             </div>
+            <button
+              type="button"
+              className="admin-drawer-close-btn"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close navigation menu"
+              title="Close menu"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
           </div>
 
           {/* Navigation Menu */}
           <nav className="admin-sidebar-nav">
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'dashboard' ? 'active' : ''}`}
-              onClick={() => setActiveTab('dashboard')}
-            >
-              <span className="nav-label">Dashboard</span>
-              <span className="nav-badge">{tasks.length}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'accessRequests' ? 'active' : ''}`}
-              onClick={() => setActiveTab('accessRequests')}
-            >
-              <span className="nav-label">Employee Access Requests</span>
-              {pendingAccessCount > 0 && (
-                <span className="nav-badge orange" title={`${pendingAccessCount} pending employee registration request(s)`}>
-                  {pendingAccessCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'attendance' ? 'active' : ''}`}
-              onClick={() => setActiveTab('attendance')}
-            >
-              <span className="nav-label">Attendance Logs</span>
-              <span className="nav-badge live">Live</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'leaves' ? 'active' : ''}`}
-              onClick={() => setActiveTab('leaves')}
-            >
-              <span className="nav-label">Leave Management</span>
-              {pendingLeavesCount > 0 && (
-                <span className="nav-badge orange" title={`${pendingLeavesCount} pending leave request(s)`}>
-                  {pendingLeavesCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'performance' ? 'active' : ''}`}
-              onClick={() => setActiveTab('performance')}
-            >
-              <span className="nav-label">Employee Performance</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'departments' ? 'active' : ''}`}
-              onClick={() => setActiveTab('departments')}
-            >
-              <span className="nav-label">Departments</span>
-              <span className="nav-badge">{departments.filter((d) => d.status !== 'Archived').length}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'directory' ? 'active' : ''}`}
-              onClick={() => setActiveTab('directory')}
-            >
-              <span className="nav-label">Employee Directory</span>
-              <span className="nav-badge">{userModules.length}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'documents' ? 'active' : ''}`}
-              onClick={() => setActiveTab('documents')}
-            >
-              <span className="nav-label">Employee Documents</span>
-              <span className="nav-badge blue">
-                {userModules.reduce((acc, m) => acc + (m.documentsCount || 0), 0)}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'allocation' ? 'active' : ''}`}
-              onClick={() => setActiveTab('allocation')}
-            >
-              <span className="nav-label">Task Allocation</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-item ${activeTab === 'submissions' ? 'active' : ''}`}
-              onClick={() => setActiveTab('submissions')}
-            >
-              <span className="nav-label">Work Submissions</span>
-              {submissionsList.length > 0 && (
-                <span className="nav-badge orange">{submissionsList.length}</span>
-              )}
-            </button>
+            {adminNavItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-nav-item ${activeTab === item.id ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <AdminNavIcon id={item.id} />
+                <span className="nav-label">{item.label}</span>
+                {item.badge !== undefined && item.badge !== null && (
+                  <span
+                    className={`nav-badge ${item.badgeClass || ''}`.trim()}
+                    title={item.badgeTitle}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
           </nav>
         </div>
 
@@ -868,7 +961,10 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             <button
               type="button"
               className="btn-sidebar-gear"
-              onClick={() => openAccountSettingsModal('password')}
+              onClick={() => {
+                setMobileNavOpen(false);
+                openAccountSettingsModal('password');
+              }}
               title="Account Settings & Change Password"
             >
               Account Settings
@@ -876,7 +972,10 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
             <button
               type="button"
               className="btn-sidebar-signout"
-              onClick={onLogout}
+              onClick={() => {
+                setMobileNavOpen(false);
+                onLogout();
+              }}
               title="Logout from Workspace"
             >
               Logout
@@ -892,28 +991,45 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         {/* Top Navbar */}
         <header className="formal-topbar">
           <div className="topbar-left">
-            <h1 className="topbar-page-title">
-              {activeTab === 'dashboard' && 'Operations Dashboard'}
-              {activeTab === 'accessRequests' && 'Employee Access Requests'}
-              {activeTab === 'attendance' && 'Employee Attendance & Activity Logs'}
-              {activeTab === 'leaves' && 'Leave Management & Approvals'}
-              {activeTab === 'performance' && 'Employee Monthly Performance Tracking'}
-              {activeTab === 'departments' && 'Departments & Organizational Documents'}
-              {activeTab === 'directory' && 'Enterprise Employee Directory'}
-              {activeTab === 'documents' && 'Secure Employee Documents & Cloud Storage'}
-              {activeTab === 'allocation' && 'Task Allocation & Assignment'}
-              {activeTab === 'submissions' && 'Employee Work Submissions'}
-            </h1>
-            <span className="topbar-breadcrumb">
-              AIMV Tech / {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
-            </span>
+            <div className="topbar-title-row">
+              <button
+                type="button"
+                className="admin-hamburger-btn"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open navigation menu"
+                aria-expanded={mobileNavOpen}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              </button>
+              <div className="topbar-title-text">
+                <h1 className="topbar-page-title">
+                  {activeTab === 'dashboard' && 'Operations Dashboard'}
+                  {activeTab === 'accessRequests' && 'Employee Access Requests'}
+                  {activeTab === 'attendance' && 'Employee Attendance & Activity Logs'}
+                  {activeTab === 'leaves' && 'Leave Management & Approvals'}
+                  {activeTab === 'performance' && 'Employee Monthly Performance Tracking'}
+                  {activeTab === 'departments' && 'Departments & Organizational Documents'}
+                  {activeTab === 'directory' && 'Enterprise Employee Directory'}
+                  {activeTab === 'documents' && 'Secure Employee Documents & Cloud Storage'}
+                  {activeTab === 'allocation' && 'Task Allocation & Assignment'}
+                  {activeTab === 'submissions' && 'Employee Work Submissions'}
+                </h1>
+                <span className="topbar-breadcrumb">
+                  AIMV Tech / {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+                </span>
+              </div>
+            </div>
           </div>
 
           <div className="topbar-right">
             <span className="live-pill-tag">Live Sync Active</span>
             <button
               type="button"
-              className="btn-secondary-outline"
+              className="btn-secondary-outline topbar-settings-btn"
               style={{ padding: '8px 14px', fontSize: '13px' }}
               onClick={() => openAccountSettingsModal('password')}
               title="Open Admin Account Settings & Password Management"

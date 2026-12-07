@@ -20,6 +20,7 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
@@ -28,6 +29,7 @@ body {
   background-color: var(--cream-bg);
   color: var(--navy);
   min-height: 100vh;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -5821,45 +5823,315 @@ tbody tr.admin-task-row .note-bubble {
   background: #FEE2E2;
 }
 
+.admin-drawer-backdrop,
+.admin-hamburger-btn,
+.admin-drawer-close-btn {
+  display: none;
+}
+
+.topbar-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.topbar-title-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 /* Responsive adjustments for formal sidebar */
 @media (max-width: 1024px) {
   .admin-sidebar {
-    width: 220px;
-    min-width: 220px;
+    width: 235px;
+    min-width: 235px;
   }
   .formal-view-container {
     padding: 20px 24px;
   }
   .formal-topbar {
-    padding: 14px 24px;
+    padding: 14px 22px;
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .admin-formal-layout {
     flex-direction: column;
   }
+  .admin-hamburger-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    border: 1px solid #E2E8F0;
+    background: #F8FAFC;
+    color: #242158;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .admin-hamburger-btn:hover {
+    background: #EEF2FF;
+    border-color: #CBD5E1;
+  }
+  .admin-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.5);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 1150;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .admin-drawer-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
   .admin-sidebar {
-    width: 100%;
-    min-width: 100%;
-    height: auto;
-    position: relative;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 280px;
+    max-width: 85vw;
+    min-width: 0;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 1200;
+    overflow-y: auto;
+    transform: translateX(-100%);
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 6px 0 30px rgba(15, 23, 42, 0.28);
+  }
+  .admin-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+  .admin-sidebar-brand {
+    padding: 18px 16px;
+  }
+  .admin-drawer-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.1);
+    color: #FFFFFF;
+    cursor: pointer;
+    transition: background 0.18s ease;
+  }
+  .admin-drawer-close-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
   }
   .admin-sidebar-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    padding: 14px 12px;
+    gap: 4px;
   }
   .sidebar-nav-item {
-    width: auto;
-  }
-  .formal-view-container {
-    padding: 18px 16px 28px 16px;
+    width: 100%;
+    padding: 11px 14px;
   }
   .formal-topbar {
-    padding: 14px 16px;
+    padding: 12px 16px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .topbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .topbar-page-title {
+    font-size: 18px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .formal-view-container {
+    padding: 16px 14px 28px 14px;
+    gap: 16px;
   }
   .att-admin-panel .card {
+    padding: 16px 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar-breadcrumb,
+  .live-pill-tag {
+    display: none;
+  }
+  .topbar-right {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .topbar-right button {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+    padding: 8px 10px !important;
+    font-size: 12.5px !important;
+  }
+  .bento-banner {
+    flex-direction: column;
+    align-items: flex-start;
     padding: 18px 16px;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .bento-banner h2 {
+    font-size: 20px;
+  }
+  .admin-overall-stats-grid,
+  .metrics-grid,
+  .lv-balance-grid,
+  .lv-summary-cards-5,
+  .perf-admin-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .admin-stat-card,
+  .lv-balance-card {
+    padding: 14px 12px;
+  }
+  .stat-card-value,
+  .att-kpi-value,
+  .lv-bal-val {
+    font-size: 22px;
+  }
+  .form-row,
+  .form-row-duo {
+    grid-template-columns: 1fr;
+  }
+  .formal-search-input,
+  .directory-search-input,
+  .directory-dept-select {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+  .table-header-flex,
+  .directory-action-bar,
+  .departments-top-toolbar,
+  .departments-toolbar-controls,
+  .dept-scope-header,
+  .ar-toolbar,
+  .emp-view-title-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .directory-add-btn,
+  .emp-btn-refresh {
+    width: 100%;
+    justify-content: center;
+    min-height: 42px;
+  }
+  .filter-controls-row {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .modal-overlay {
+    padding: 10px;
+    align-items: center;
+    overflow-y: auto;
+  }
+  .admin-settings-card,
+  .admin-add-emp-card,
+  .hrd-large-form-modal,
+  .lv-modal-card,
+  .admin-attachment-modal-card {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 14px;
+  }
+  .modal-header {
+    padding: 14px 16px;
+    gap: 10px;
+  }
+  .modal-header h3 {
+    font-size: 16px;
+  }
+  .settings-form {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+  .settings-alert {
+    margin: 12px 16px 0;
+  }
+  .modal-actions {
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+  .modal-actions button {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .resume-inputs-flex,
+  .allocation-doc-inputs {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .formal-table th,
+  .formal-table td,
+  .directory-table th,
+  .directory-table td {
+    padding: 10px;
+    font-size: 12.5px;
+  }
+  .emp-detail-row,
+  .dept-kv-row {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .emp-detail-value {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .emp-task-filter-bar,
+  .filter-pills-list {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 359px) {
+  .admin-overall-stats-grid,
+  .metrics-grid,
+  .lv-balance-grid,
+  .lv-summary-cards-5,
+  .perf-admin-kpi-grid,
+  .attendance-kpi-grid-6,
+  .emp-stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .emp-stat-tile.stat-tile-progress {
+    grid-column: span 1;
+  }
+  .topbar-right {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -9146,10 +9418,18 @@ tbody tr.admin-task-row .note-bubble {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
 }
 
+.emp-mobile-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .emp-mobile-brand {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .emp-mobile-toggle-btn {

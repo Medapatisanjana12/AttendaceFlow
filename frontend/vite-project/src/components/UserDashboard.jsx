@@ -33,7 +33,19 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
     if (routeTab && routeTab !== activeSection) {
       setActiveSectionState(routeTab);
     }
+    setMobileMenuOpen(false);
   }, [routeTab]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileMenuOpen]);
 
   const setActiveSection = (nextSec) => {
     setActiveSectionState(nextSec);
@@ -462,21 +474,35 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
           MOBILE TOP NAVBAR & DRAWER TOGGLE
           ======================================================== */}
       <header className="emp-mobile-topbar">
-        <div className="emp-mobile-brand">
-          <div className="emp-logo-icon">W</div>
-          <div>
-            <div className="emp-brand-name">Workly</div>
-            <div className="emp-brand-sub">Employee Workspace</div>
+        <div className="emp-mobile-left">
+          <button
+            type="button"
+            className="emp-mobile-toggle-btn"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+          >
+            {mobileMenuOpen ? (
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            ) : (
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            )}
+          </button>
+          <div className="emp-mobile-brand">
+            <div className="emp-logo-icon">W</div>
+            <div>
+              <div className="emp-brand-name">Workly</div>
+              <div className="emp-brand-sub">Employee Workspace</div>
+            </div>
           </div>
         </div>
-        <button
-          type="button"
-          className="emp-mobile-toggle-btn"
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          aria-label="Toggle navigation menu"
-        >
-          {mobileMenuOpen ? 'Close' : 'Menu'}
-        </button>
       </header>
 
       {/* Mobile Drawer Backdrop */}
