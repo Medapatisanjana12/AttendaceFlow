@@ -13826,7 +13826,7 @@ tbody tr.admin-task-row .note-bubble {
   justify-content: center;
   flex-shrink: 0;
   background: transparent;
-  border-radius: 999px;
+  border-radius: 10px;
   padding: 0;
   overflow: hidden;
   transition: transform 0.18s ease, box-shadow 0.2s ease;
@@ -13837,48 +13837,48 @@ tbody tr.admin-task-row .note-bubble {
 }
 
 .workly-logo-frame.theme-light {
-  border: none;
-  box-shadow: 0 2px 8px rgba(36, 32, 82, 0.1);
+  border: 1px solid rgba(36, 32, 82, 0.12);
+  box-shadow: 0 3px 10px rgba(36, 32, 82, 0.1);
 }
 
 .workly-logo-frame.theme-dark {
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
-  background: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
 }
 
 .workly-logo-img {
   display: block;
   height: 100%;
   width: auto;
-  aspect-ratio: 126 / 109;
+  aspect-ratio: 349 / 238;
   object-fit: contain;
-  border-radius: 999px;
+  border-radius: 9px;
 }
 
 /* Responsive Frame Heights across Portals */
 .workly-logo-frame.variant-landing {
-  height: 44px;
+  height: 54px;
 }
 
 .workly-logo-frame.variant-footer {
-  height: 42px;
+  height: 52px;
 }
 
 .workly-logo-frame.variant-auth {
-  height: 42px;
+  height: 52px;
 }
 
 .workly-logo-frame.variant-sidebar {
-  height: 46px;
+  height: 54px;
 }
 
 .workly-logo-frame.variant-mobile-header {
-  height: 36px;
+  height: 42px;
 }
 
 .workly-logo-frame.variant-mobile-topbar {
-  height: 36px;
+  height: 42px;
 }
 
 .workly-logo-text-group {
@@ -13957,10 +13957,10 @@ tbody tr.admin-task-row .note-bubble {
 
 @media (max-width: 768px) {
   .workly-logo-frame.variant-landing {
-    height: 40px;
+    height: 46px;
   }
   .workly-logo-frame.variant-auth {
-    height: 40px;
+    height: 44px;
   }
   .workly-logo-text-group.variant-landing .workly-logo-title {
     font-size: 19px;
@@ -13969,13 +13969,13 @@ tbody tr.admin-task-row .note-bubble {
 
 @media (max-width: 480px) {
   .workly-logo-frame.variant-landing {
-    height: 36px;
+    height: 42px;
   }
   .workly-logo-text-group.variant-landing .workly-logo-badge {
     display: none;
   }
   .workly-logo-frame.variant-mobile-header,
   .workly-logo-frame.variant-mobile-topbar {
-    height: 34px;
+    height: 38px;
   }
 }
