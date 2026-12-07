@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { API_BASE_URL } from '../config';
 import PasswordInputField from './PasswordInputField';
 import { AnimatedStatusBanner, WORKLY_EASE } from './MotionPrimitives';
+import BrandLogo from './BrandLogo';
 
 export default function AuthModal({
   isOpen,
@@ -376,16 +377,7 @@ export default function AuthModal({
 
         {/* Modal Brand Header */}
         <div className="auth-modal-header">
-          <div className="auth-modal-logo">
-            <svg width="34" height="34" viewBox="0 0 40 40" fill="none">
-              <rect width="40" height="40" rx="10" fill="#F87524" />
-              <rect x="9" y="10" width="10" height="8" rx="2" fill="#FFFFFF" />
-              <rect x="9" y="22" width="10" height="8" rx="2" fill="#242052" />
-              <rect x="22" y="10" width="9" height="20" rx="2" fill="#FFFFFF" />
-              <path d="M24.5 19.5L26.2 21.2L29.5 17.5" stroke="#F87524" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className="auth-modal-brand-name">Workly</span>
-          </div>
+          <BrandLogo variant="auth" theme="light" title="Workly" className="auth-modal-logo" />
           <span className="auth-modal-badge">
             {viewMode === 'reset'
               ? 'Password Recovery'

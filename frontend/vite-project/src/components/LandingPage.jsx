@@ -1,6 +1,8 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { FadeInView, SpotlightCard, WORKLY_EASE } from './MotionPrimitives';
+import BrandLogo from './BrandLogo';
+import { navigateTo } from '../utils/spaRouter';
 
 export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }) {
   const scrollToSection = (id) => {
@@ -17,19 +19,19 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
       ========================================================== */}
       <header className="saas-navbar">
         <div className="saas-nav-container">
-          <div className="saas-nav-brand" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-            <svg width="38" height="38" viewBox="0 0 40 40" fill="none">
-              <rect width="40" height="40" rx="10" fill="#F87524" />
-              <rect x="9" y="10" width="10" height="8" rx="2" fill="#FFFFFF" />
-              <rect x="9" y="22" width="10" height="8" rx="2" fill="#242052" />
-              <rect x="22" y="10" width="9" height="20" rx="2" fill="#FFFFFF" />
-              <path d="M24.5 19.5L26.2 21.2L29.5 17.5" stroke="#F87524" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <div className="saas-brand-text">
-              <span className="saas-brand-name">Workly</span>
-              <span className="saas-brand-tag">SaaS Platform</span>
-            </div>
-          </div>
+          <BrandLogo
+            variant="landing"
+            theme="light"
+            title="Workly"
+            badge="SaaS Platform"
+            href="/"
+            className="saas-nav-brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo('/');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
 
           <nav className="saas-nav-links">
             <button type="button" onClick={() => scrollToSection('features')} className="saas-nav-link">
@@ -549,16 +551,18 @@ export default function LandingPage({ onOpenAuth, currentUser = null, onLogout }
       <footer className="saas-footer">
         <div className="saas-footer-container">
           <div className="saas-footer-brand">
-            <div className="footer-logo">
-              <svg width="32" height="32" viewBox="0 0 40 40" fill="none">
-                <rect width="40" height="40" rx="10" fill="#F87524" />
-                <rect x="9" y="10" width="10" height="8" rx="2" fill="#FFFFFF" />
-                <rect x="9" y="22" width="10" height="8" rx="2" fill="#242052" />
-                <rect x="22" y="10" width="9" height="20" rx="2" fill="#FFFFFF" />
-                <path d="M24.5 19.5L26.2 21.2L29.5 17.5" stroke="#F87524" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span className="footer-brand-title">Workly</span>
-            </div>
+            <BrandLogo
+              variant="footer"
+              theme="dark"
+              title="Workly"
+              href="/"
+              className="footer-logo"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
             <p className="footer-tagline">
               Modern SaaS task allocation, live milestone tracking, and automatic synchronization.
             </p>

@@ -15,6 +15,7 @@ import {
   SkeletonCards,
   WORKLY_EASE,
 } from './MotionPrimitives';
+import BrandLogo from './BrandLogo';
 
 const API_URL = API_BASE_URL;
 
@@ -503,13 +504,14 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
               </svg>
             )}
           </button>
-          <div className="emp-mobile-brand">
-            <div className="emp-logo-icon">W</div>
-            <div>
-              <div className="emp-brand-name">Workly</div>
-              <div className="emp-brand-sub">Employee Workspace</div>
-            </div>
-          </div>
+          <BrandLogo
+            variant="mobile-header"
+            theme="dark"
+            title="Workly"
+            badge="Employee Workspace"
+            className="emp-mobile-brand"
+            onClick={() => setActiveSection('tasks')}
+          />
         </div>
       </header>
 
@@ -524,13 +526,17 @@ export default function UserDashboard({ userEmail, currentUser, onLogout, routeT
       <aside className={`emp-sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
         {/* Brand Banner */}
         <div className="emp-sidebar-header">
-          <div className="emp-brand-row">
-            <div className="emp-logo-icon">W</div>
-            <div className="emp-brand-text">
-              <span className="emp-brand-title">Workly</span>
-              <span className="emp-brand-badge">AIMV Tech</span>
-            </div>
-          </div>
+          <BrandLogo
+            variant="sidebar"
+            theme="dark"
+            title="Workly"
+            badge="AI Markvent"
+            className="emp-brand-row"
+            onClick={() => {
+              setActiveSection('tasks');
+              setMobileMenuOpen(false);
+            }}
+          />
           <p className="emp-sidebar-caption">Employee Management Portal</p>
         </div>
 

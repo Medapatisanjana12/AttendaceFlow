@@ -13799,3 +13799,182 @@ tbody tr.admin-task-row .note-bubble {
     animation: none !important;
   }
 }
+
+/* =====================================================================
+   OFFICIAL BRAND LOGO COMPONENT (PRESERVED 335:597 ASPECT RATIO)
+   ===================================================================== */
+.workly-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.workly-brand-logo:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+
+.workly-logo-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #EBECE8;
+  border-radius: 10px;
+  padding: 2px;
+  overflow: hidden;
+  transition: transform 0.18s ease, box-shadow 0.2s ease;
+}
+
+.workly-brand-logo:hover .workly-logo-frame {
+  transform: translateY(-1px);
+}
+
+.workly-logo-frame.theme-light {
+  border: 1px solid rgba(36, 32, 82, 0.14);
+  box-shadow: 0 2px 8px rgba(36, 32, 82, 0.08);
+}
+
+.workly-logo-frame.theme-dark {
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.workly-logo-img {
+  display: block;
+  height: 100%;
+  width: auto;
+  aspect-ratio: 335 / 597;
+  object-fit: contain;
+  border-radius: 7px;
+}
+
+/* Responsive Frame Heights across Portals */
+.workly-logo-frame.variant-landing {
+  height: 46px;
+}
+
+.workly-logo-frame.variant-footer {
+  height: 44px;
+}
+
+.workly-logo-frame.variant-auth {
+  height: 44px;
+}
+
+.workly-logo-frame.variant-sidebar {
+  height: 48px;
+}
+
+.workly-logo-frame.variant-mobile-header {
+  height: 36px;
+}
+
+.workly-logo-frame.variant-mobile-topbar {
+  height: 36px;
+}
+
+.workly-logo-text-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.workly-logo-text-group.variant-landing {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.workly-logo-title {
+  font-size: 20px;
+  font-weight: 850;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
+}
+
+.workly-logo-text-group.theme-light .workly-logo-title {
+  color: var(--navy);
+}
+
+.workly-logo-text-group.theme-dark .workly-logo-title {
+  color: #FFFFFF;
+}
+
+.workly-logo-text-group.variant-landing .workly-logo-title {
+  font-size: 22px;
+}
+
+.workly-logo-text-group.variant-mobile-header .workly-logo-title {
+  font-size: 16px;
+}
+
+.workly-logo-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.65px;
+  white-space: nowrap;
+}
+
+.workly-logo-text-group.variant-landing .workly-logo-badge {
+  background: rgba(248, 117, 36, 0.12);
+  color: var(--orange);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.workly-logo-text-group.theme-dark .workly-logo-badge {
+  color: #F87524;
+}
+
+.workly-logo-text-group.variant-mobile-header .workly-logo-badge {
+  font-size: 9.5px;
+  color: #CBD5E1;
+  letter-spacing: 0.3px;
+  text-transform: none;
+}
+
+/* Admin Mobile Topbar Logo: only shown when sidebar collapses on <= 900px */
+.admin-topbar-mobile-logo {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .admin-topbar-mobile-logo {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  .workly-logo-frame.variant-landing {
+    height: 40px;
+  }
+  .workly-logo-frame.variant-auth {
+    height: 40px;
+  }
+  .workly-logo-text-group.variant-landing .workly-logo-title {
+    font-size: 19px;
+  }
+}
+
+@media (max-width: 480px) {
+  .workly-logo-frame.variant-landing {
+    height: 36px;
+  }
+  .workly-logo-text-group.variant-landing .workly-logo-badge {
+    display: none;
+  }
+  .workly-logo-frame.variant-mobile-header,
+  .workly-logo-frame.variant-mobile-topbar {
+    height: 34px;
+  }
+}

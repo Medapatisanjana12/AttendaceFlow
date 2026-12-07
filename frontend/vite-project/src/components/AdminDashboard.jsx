@@ -18,6 +18,7 @@ import {
   EmptyStateIllustration,
   WORKLY_EASE,
 } from './MotionPrimitives';
+import BrandLogo from './BrandLogo';
 import HrdCategoryFormFields, {
   createEmptyInternDetails,
   createEmptyCompany,
@@ -909,11 +910,13 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
         <div className="admin-sidebar-top">
           {/* Brand Logo Header */}
           <div className="admin-sidebar-brand">
-            <div className="admin-brand-icon">W</div>
-            <div className="brand-text-block">
-              <span className="brand-title">Workly</span>
-              <span className="brand-badge">Enterprise Admin</span>
-            </div>
+            <BrandLogo
+              variant="sidebar"
+              theme="dark"
+              title="Workly"
+              badge="Enterprise Admin"
+              onClick={() => setActiveTab('dashboard')}
+            />
             <button
               type="button"
               className="admin-drawer-close-btn"
@@ -1023,6 +1026,13 @@ export default function AdminDashboard({ adminUser, onUpdateAdmin, onLogout, rou
                   <line x1="3" y1="18" x2="21" y2="18" />
                 </svg>
               </button>
+              <BrandLogo
+                variant="mobile-topbar"
+                theme="light"
+                showText={false}
+                className="admin-topbar-mobile-logo"
+                onClick={() => setActiveTab('dashboard')}
+              />
               <div className="topbar-title-text">
                 <h1 className="topbar-page-title">
                   {activeTab === 'dashboard' && 'Operations Dashboard'}
